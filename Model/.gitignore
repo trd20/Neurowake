@@ -1,0 +1,10 @@
+# Ignore specific files
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/data/add_labels_to_data.py
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/scripts/convert_model_to_h.py
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/collection/ble_data_logger.py
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/scripts/test.py
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/scripts/feature_extraction.so
+
+# Ignore all .pckl and .json files in the models folder
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/models/*.pckl
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/models/*.json
