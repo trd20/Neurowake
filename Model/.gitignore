@@ -8,3 +8,6 @@
 # Ignore all .pckl and .json files in the models folder
 /Users/tobias/Documents/NEUROWAKE/Neurowake/Model/models/*.pckl
 /Users/tobias/Documents/NEUROWAKE/Neurowake/Model/models/*.json
+
+# Ignore the .gitignore file itself
+/Users/tobias/Documents/NEUROWAKE/Neurowake/Model/.gitignore
