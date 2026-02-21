@@ -11,6 +11,12 @@ Model/scripts/models/*.json
 
 
 
+# Ignore Python cache files
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+
 # Ignore macOS metadata files
 .DS_Store
 **/.DS_Store
