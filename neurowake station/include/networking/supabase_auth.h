@@ -9,8 +9,8 @@
 
 #include <Arduino.h>
 
-// Authenticate using session from mobile app
-void authenticateWithSession();
+// Authenticate using session from mobile app — returns true on success
+bool authenticateWithSession();
 
 // Refresh the access token
 bool refreshAccessToken();

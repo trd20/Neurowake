@@ -39,10 +39,8 @@ class BeaconClientCallbacks : public BLEClientCallbacks {
     if (result != ESP_OK) {
       Serial.printf("[WARN] Connection parameter update failed: %d\n", result);
     }
-    
-    delay(100);  // Allow connection parameters to take effect
     isBeaconConnected = true;
-    currentState = STATE_DISCOVERING_SERVICES;
+    currentMode = MODE_TRACKING_SLEEP;
     Serial.println("[OK] Connection parameters configured");
   }
 
@@ -51,9 +49,7 @@ class BeaconClientCallbacks : public BLEClientCallbacks {
     isBeaconConnected = false;
     ecgBufferIndex = 0;
     ecgDataComplete = false;
-    delay(5000);  // Wait before reconnection attempt
-    Serial.println("[BLE] Attempting to reconnect...");
-    currentState = STATE_SCANNING_BEACON;
+    currentMode = MODE_SEARCHING_BEACON;
   }
 };
 
@@ -86,7 +82,7 @@ void beaconDataNotifyCallback(BLERemoteCharacteristic* pBLERemoteCharacteristic,
   // Check if reception is complete
   if (ecgBufferIndex >= ECG_BUFFER_SIZE) {
     ecgDataComplete = true;
-    currentState = STATE_PROCESSING_DATA;
+    currentMode = MODE_TRACKING_SLEEP;
   }
 }
 
@@ -98,7 +94,7 @@ void beaconDataNotifyCallback(BLERemoteCharacteristic* pBLERemoteCharacteristic,
 void startBeaconScan() {
   Serial.println("[SCAN] Scanning for Neurowake Beacon...");
   isBeaconScanning = true;
-  currentState = STATE_SCANNING_BEACON;
+  currentMode = MODE_SEARCHING_BEACON;
   
   // Configure and start BLE scan
   BLEScan* pBLEScan = BLEDevice::getScan();
@@ -142,39 +138,34 @@ void startBeaconScan() {
     pBeaconAddress = new BLEAddress(device.getAddress());
     beaconAddrType = device.getAddressType();
     hasBeaconAddress = true;
-    
+
     pBLEScan->clearResults();
     isBeaconScanning = false;
-    
-    delay(500);  // Brief delay before connection attempt
     connectToBeacon();
     return;
   }
   
-  // Beacon not found, retry after delay
   Serial.println("[WARN] Neurowake Beacon not found, retrying...");
   pBLEScan->clearResults();
   isBeaconScanning = false;
-  delay(5000);
 }
 
 // Connect to Beacon and set up characteristics
 void connectToBeacon() {
   if (!hasBeaconAddress || pBeaconAddress == nullptr) {
     Serial.println("[WARN] No beacon address available");
-    currentState = STATE_SCANNING_BEACON;
+    currentMode = MODE_SEARCHING_BEACON;
     return;
   }
-  
+
   Serial.println("\n[BLE] Connecting to Neurowake Beacon...");
-  currentState = STATE_CONNECTING_BEACON;
+  currentMode = MODE_SEARCHING_BEACON;
   
   // Create client with callbacks if needed
   if (pBeaconClient == nullptr) {
     Serial.println("[BLE] Creating BLE client...");
     pBeaconClient = BLEDevice::createClient();
     pBeaconClient->setClientCallbacks(new BeaconClientCallbacks());
-    delay(100);  // Allow client initialization
   }
   
   // Connect to beacon using stored address
@@ -182,38 +173,29 @@ void connectToBeacon() {
   if (!pBeaconClient->connect(*pBeaconAddress, beaconAddrType)) {
     Serial.println("[ERROR] Connection failed");
     hasBeaconAddress = false;
-    currentState = STATE_SCANNING_BEACON;
+    currentMode = MODE_SEARCHING_BEACON;
     return;
   }
-  delay(200);  // Allow connection to stabilize
-  
+
   // Get service
   Serial.println("[BLE] Discovering service...");
   pBeaconService = pBeaconClient->getService(BLEUUID(SERVICE_UUID));
   if (pBeaconService == nullptr) {
     Serial.println("[ERROR] Service not found");
     pBeaconClient->disconnect();
-    currentState = STATE_SCANNING_BEACON;
+    currentMode = MODE_SEARCHING_BEACON;
     return;
   }
-  delay(100);  // Reduce stack pressure
-  
-  // Get characteristics for data reception and command sending
-  // Note: getCharacteristic() calls retrieveDescriptors() which is stack-intensive
+
+  // Discover characteristics
   Serial.println("[BLE] Getting characteristics...");
-  
-  // CRITICAL: These operations trigger deep stack recursion
-  // Must have significant delays between them to allow stack unwinding
-  pBeaconDataChar = pBeaconService->getCharacteristic(BLEUUID(BEACON_DATA_CHAR_UUID));
-  delay(250);  // CRITICAL: Extended delay for descriptor retrieval to complete
-  
+  pBeaconDataChar    = pBeaconService->getCharacteristic(BLEUUID(BEACON_DATA_CHAR_UUID));
   pBeaconCommandChar = pBeaconService->getCharacteristic(BLEUUID(BEACON_COMMAND_CHAR_UUID));
-  delay(250);  // CRITICAL: Extended delay for descriptor retrieval to complete
   
   if (pBeaconDataChar == nullptr || pBeaconCommandChar == nullptr) {
     Serial.println("[ERROR] Characteristics not found");
     pBeaconClient->disconnect();
-    currentState = STATE_SCANNING_BEACON;
+    currentMode = MODE_SEARCHING_BEACON;
     return;
   }
   
@@ -221,26 +203,19 @@ void connectToBeacon() {
   Serial.println("[BLE] Subscribing to notifications...");
   if (pBeaconDataChar->canNotify()) {
     pBeaconDataChar->registerForNotify(beaconDataNotifyCallback);
-    delay(200);  // Allow notification setup to complete
   } else {
     Serial.println("[ERROR] Characteristic doesn't support notify");
     pBeaconClient->disconnect();
-    currentState = STATE_SCANNING_BEACON;
+    currentMode = MODE_SEARCHING_BEACON;
     return;
   }
-  
-  // Additional delay before transitioning to data reception
-  delay(200);
   
   // Connection established, ready to receive data
   Serial.println("[OK] Connected to beacon successfully");
   isBeaconConnected = true;
-  ecgBufferIndex = 0;
+  ecgBufferIndex  = 0;
   ecgDataComplete = false;
-  
-  // Yield before state transition
-  yield();
-  currentState = STATE_RECEIVING_DATA;
+  currentMode = MODE_TRACKING_SLEEP;
 }
 
 // ============================================================================

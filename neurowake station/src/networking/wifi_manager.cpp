@@ -1,212 +1,82 @@
+/*
+ * Neurowake Station - WiFi Manager
+ *
+ * Uses the WiFiManager captive portal library to handle provisioning.
+ * The portal also collects the Supabase token from the user so no BLE
+ * server is required.
+ */
+
 #include "networking/wifi_manager.h"
 #include "core/config.h"
-#include "communication/ble_server.h"
-#include <ArduinoJson.h>
+#include <WiFi.h>
+#include <WiFiManager.h>
 
-// Scanned networks storage
-String scannedSSIDs[MAX_NETWORKS];
-int scannedRSSI[MAX_NETWORKS];
-int scannedEncryption[MAX_NETWORKS];
-int networkCount = 0;
+// Supabase token field presented in the captive portal
+static WiFiManagerParameter tokenParam(
+    "supabase_token",       // HTML input id
+    "Supabase Token",       // Label shown in the portal
+    "",                     // Default value (empty – user must fill it in)
+    512                     // Max length
+);
 
-// Selected network credentials
-String selectedSSID = "";
-String selectedPassword = "";
-
-// ============================================================================
-// UTILITY FUNCTIONS
-// ============================================================================
-
-// Convert encryption type enum to readable string
-String getEncryptionType(int encType) {
-  switch (encType) {
-    case WIFI_AUTH_OPEN: return "Open";
-    case WIFI_AUTH_WEP: return "WEP";
-    case WIFI_AUTH_WPA_PSK: return "WPA";
-    case WIFI_AUTH_WPA2_PSK: return "WPA2";
-    case WIFI_AUTH_WPA_WPA2_PSK: return "WPA/WPA2";
-    case WIFI_AUTH_WPA2_ENTERPRISE: return "WPA2-Enterprise";
-    case WIFI_AUTH_WPA3_PSK: return "WPA3";
-    case WIFI_AUTH_WPA2_WPA3_PSK: return "WPA2/WPA3";
-    default: return "Unknown";
-  }
+// Called by the WiFiManager library if no saved credentials are found and
+// the access point / portal is launched.
+static void onPortalStarted(WiFiManager* wm) {
+  Serial.println("[WiFiManager] Captive portal started.");
+  Serial.println("[WiFiManager] Connect to 'Neurowake-Setup' and open 192.168.4.1");
 }
 
-// Convert RSSI to signal quality descriptor
-String getSignalQuality(int rssi) {
-  if (rssi > -50) return "Excellent";
-  if (rssi > -60) return "Good";
-  if (rssi > -70) return "Fair";
-  if (rssi > -80) return "Weak";
-  return "VeryWeak";
-}
+/*
+ * setupNetwork()
+ *
+ * Blocking call.  Returns only when:
+ *   1. WiFi is connected.
+ *   2. A Supabase token has been entered in the portal (if provisioning
+ *      was required).
+ */
+void setupNetwork() {
+  Serial.println("[WiFiManager] Starting network setup...");
 
-// ============================================================================
-// WIFI MANAGEMENT
-// ============================================================================
+  WiFiManager wm;
 
-void initWiFi() {
-  // Initialize WiFi with proper configuration for ESP32
-  Serial.println("📶 Initializing WiFi module...");
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect(true);  // true = erase saved credentials
-  delay(500);  // Give WiFi time to initialize
-  Serial.println("   ✅ WiFi module ready");
-}
+  // Suppress debug output from the library itself
+  wm.setDebugOutput(false);
 
-// Scan for available WiFi networks and send to mobile app
-void scanNetworks() {
-  Serial.println("\n🔍 Starting WiFi network scan...");
-  sendStatusViaBLE(STATUS_SCANNING, "Scanning WiFi networks");
-  currentState = STATE_SCANNING_WIFI;
-  
-  // Ensure WiFi is in station mode and clear previous scan results
-  WiFi.mode(WIFI_STA);
-  WiFi.disconnect();
-  WiFi.scanDelete();  // Clear any stale scan results
-  
-  // CRITICAL: ESP32 shares a single 2.4GHz radio between BLE and WiFi.
-  // Give the radio time to stabilize after BLE activity before scanning.
-  Serial.println("   ⏳ Preparing radio for WiFi scan...");
-  delay(1000);
-  
-  // Perform scan with retry logic
-  int n = 0;
-  int attempts = 0;
-  const int MAX_ATTEMPTS = 3;
-  
-  while (attempts < MAX_ATTEMPTS) {
-    attempts++;
-    Serial.printf("   📡 Scanning (attempt %d/%d)...\n", attempts, MAX_ATTEMPTS);
-    
-    // WiFi.scanNetworks(async=false, show_hidden=false, passive=false, max_ms_per_chan=0)
-    //   show_hidden=false : hidden networks have empty SSIDs, useless for user selection
-    //   max_ms_per_chan=0  : let the driver decide dwell time per channel
-    //                        (critical when BLE is active - the radio time-shares)
-    n = WiFi.scanNetworks(false, false, false, 0);
-    
-    Serial.printf("   → Raw result: %d\n", n);
-    
-    if (n > 0) break;  // Found networks, stop retrying
-    
-    if (n == 0) {
-      Serial.println("   ⚠️ No networks found, retrying after delay...");
-    } else if (n == WIFI_SCAN_FAILED) {
-      Serial.println("   ⚠️ Scan failed (radio busy?), retrying...");
-    }
-    
-    if (attempts < MAX_ATTEMPTS) {
-      WiFi.scanDelete();
-      delay(2000);  // Longer delay between retries for radio to settle
-    }
-  }
-  
-  Serial.printf("   Found %d networks after %d attempt(s)\n", n, attempts);
-  
-  if (n <= 0) {
-    networkCount = 0;
-    Serial.println("   ❌ No networks detected after " + String(MAX_ATTEMPTS) + " attempts");
-    Serial.println("   💡 Tip: The BLE+WiFi radio may need a device reset");
-    sendStatusViaBLE(STATUS_ERROR, "No WiFi networks found - try again");
-    return;
-  }
-  
-  // Store unique networks, keeping strongest signal for duplicates
-  networkCount = 0;
-  for (int i = 0; i < n && networkCount < MAX_NETWORKS; i++) {
-    String ssid = WiFi.SSID(i);
-    if (ssid.length() == 0) continue;
-    
-    // Check for duplicates
-    bool isDuplicate = false;
-    for (int j = 0; j < networkCount; j++) {
-      if (scannedSSIDs[j] == ssid) {
-        isDuplicate = true;
-        if (WiFi.RSSI(i) > scannedRSSI[j]) {
-          scannedRSSI[j] = WiFi.RSSI(i);
-          scannedEncryption[j] = WiFi.encryptionType(i);
-        }
-        break;
-      }
-    }
-    
-    if (!isDuplicate) {
-      scannedSSIDs[networkCount] = ssid;
-      scannedRSSI[networkCount] = WiFi.RSSI(i);
-      scannedEncryption[networkCount] = WiFi.encryptionType(i);
-      networkCount++;
-    }
-  }
-  
-  // Sort by signal strength (strongest first)
-  for (int i = 0; i < networkCount - 1; i++) {
-    for (int j = 0; j < networkCount - i - 1; j++) {
-      if (scannedRSSI[j] < scannedRSSI[j + 1]) {
-        String tempSSID = scannedSSIDs[j];
-        int tempRSSI = scannedRSSI[j];
-        int tempEnc = scannedEncryption[j];
-        
-        scannedSSIDs[j] = scannedSSIDs[j + 1];
-        scannedRSSI[j] = scannedRSSI[j + 1];
-        scannedEncryption[j] = scannedEncryption[j + 1];
-        
-        scannedSSIDs[j + 1] = tempSSID;
-        scannedRSSI[j + 1] = tempRSSI;
-        scannedEncryption[j + 1] = tempEnc;
-      }
-    }
-  }
-  
-  Serial.println("\n   📋 Unique networks (sorted by signal):");
-  for (int i = 0; i < min(5, networkCount); i++) {
-    Serial.printf("      %d. %s (%ddBm - %s) [%s]\n", 
-                  i+1, 
-                  scannedSSIDs[i].c_str(), 
-                  scannedRSSI[i],
-                  getSignalQuality(scannedRSSI[i]).c_str(),
-                  getEncryptionType(scannedEncryption[i]).c_str());
-  }
-  if (networkCount > 5) {
-    Serial.printf("      ... and %d more\n", networkCount - 5);
-  }
-  
-  sendWiFiListViaBLE();
-  currentState = STATE_WAITING_CREDENTIALS;
-}
+  // Add the custom Supabase-token parameter to the portal page
+  wm.addParameter(&tokenParam);
 
-// Connect to selected WiFi network
-void connectToWiFi() {
-  sendStatusViaBLE(STATUS_CONNECTING_WIFI, selectedSSID.c_str());
-  currentState = STATE_CONNECTING_WIFI;
-  
-  // Begin connection with or without password
-  if (selectedPassword.length() > 0) {
-    WiFi.begin(selectedSSID.c_str(), selectedPassword.c_str());
+  // Notify us when the portal starts (helpful for Serial debugging)
+  wm.setAPCallback(onPortalStarted);
+
+  // Portal page title
+  wm.setTitle("Neurowake Setup");
+
+  // autoConnect blocks here until WiFi is established.
+  // If saved credentials work it connects immediately (portal never appears).
+  // If not, it creates the "Neurowake-Setup" AP and serves the portal.
+  bool connected = wm.autoConnect("Neurowake-Setup");
+
+  if (!connected) {
+    // autoConnect should not return false under normal circumstances
+    // (it retries indefinitely), but handle it defensively.
+    Serial.println("[WiFiManager] autoConnect failed – restarting.");
+    delay(3000);
+    ESP.restart();
+  }
+
+  // WiFi is now connected
+  isWiFiConnected = true;
+  Serial.print("[WiFiManager] Connected to WiFi. IP: ");
+  Serial.println(WiFi.localIP());
+
+  // Retrieve the Supabase token entered in the portal
+  String token = String(tokenParam.getValue());
+  token.trim();
+
+  if (token.length() > 0) {
+    supabaseAccessToken = token;
+    Serial.println("[WiFiManager] Supabase token stored.");
   } else {
-    WiFi.begin(selectedSSID.c_str());
-  }
-  
-  // Wait for connection with 30 second timeout
-  int timeout = 30;
-  while (WiFi.status() != WL_CONNECTED && timeout > 0) {
-    delay(1000);
-    timeout--;
-    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-  }
-  
-  // Handle connection result
-  if (WiFi.status() == WL_CONNECTED) {
-    isWiFiConnected = true;
-    sendStatusViaBLE(STATUS_WIFI_CONNECTED, WiFi.localIP().toString().c_str());
-    currentState = STATE_WAITING_SESSION;
-    
-    // Authenticate immediately if session already received
-    if (sessionReceived) {
-      shouldAuthenticate = true;
-    }
-  } else {
-    isWiFiConnected = false;
-    sendStatusViaBLE(STATUS_WIFI_FAILED, "Failed to connect (timeout)");
-    currentState = STATE_ERROR;
+    Serial.println("[WiFiManager] No Supabase token entered – token left empty.");
   }
 }

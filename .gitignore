@@ -3,6 +3,7 @@ Model/data/add_labels_to_data.py
 Model/scripts/convert_model_to_h.py
 Model/collection/ble_data_logger.py
 Model/scripts/test.py
+neurowake station/.pio/
 neurowake station/src/core/config.cpp
 
 # Ignore all .pkl and .json files in the models folder

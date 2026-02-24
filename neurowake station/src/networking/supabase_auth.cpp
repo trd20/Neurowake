@@ -1,6 +1,5 @@
 #include "networking/supabase_auth.h"
 #include "core/config.h"
-#include "communication/ble_server.h"
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
@@ -10,20 +9,18 @@
 // ============================================================================
 
 // Verify Supabase session by validating access token
-void authenticateWithSession() {
-  sendStatusViaBLE(STATUS_AUTHENTICATING, "Validating session");
-  currentState = STATE_AUTHENTICATING;
-  
+bool authenticateWithSession() {
+  Serial.println("[Supabase] Validating session...");
+
   if (supabaseAccessToken.length() == 0) {
-    sendStatusViaBLE(STATUS_AUTH_FAILED, "No access token");
-    currentState = STATE_WAITING_SESSION;
-    return;
+    Serial.println("[Supabase] No access token – skipping auth.");
+    return false;
   }
   
   WiFiClientSecure *client = new WiFiClientSecure;
   if (!client) {
-    sendStatusViaBLE(STATUS_AUTH_FAILED, "Client creation failed");
-    return;
+    Serial.println("[Supabase] Client creation failed.");
+    return false;
   }
   
   client->setInsecure();
@@ -48,41 +45,36 @@ void authenticateWithSession() {
         if (!deserializeJson(responseDoc, payload) && responseDoc.containsKey("id")) {
           authenticatedUserId = responseDoc["id"].as<String>();
           isSupabaseAuthenticated = true;
-          currentState = STATE_COMPLETE;
           authSuccess = true;
+          Serial.printf("[Supabase] Auth OK – user: %s\n", authenticatedUserId.c_str());
         } else {
-          sendStatusViaBLE(STATUS_AUTH_FAILED, "Invalid user data");
+          Serial.println("[Supabase] Auth failed – invalid user data.");
         }
       } else {
         isSupabaseAuthenticated = false;
-        currentState = STATE_WAITING_SESSION;
-        
-        // Parse error message if available
+        supabaseAccessToken = "";
+
         String errorPayload = https.getString();
         JsonDocument errorDoc;
         String errorMsg = "Authentication failed";
         if (!deserializeJson(errorDoc, errorPayload)) {
-          if (errorDoc.containsKey("message")) {
-            errorMsg = errorDoc["message"].as<String>();
-          } else if (errorDoc.containsKey("msg")) {
-            errorMsg = errorDoc["msg"].as<String>();
-          }
+          if (errorDoc.containsKey("message"))     errorMsg = errorDoc["message"].as<String>();
+          else if (errorDoc.containsKey("msg"))    errorMsg = errorDoc["msg"].as<String>();
         }
-        sendStatusViaBLE(STATUS_AUTH_FAILED, errorMsg.c_str());
+        Serial.printf("[Supabase] Auth failed: %s\n", errorMsg.c_str());
       }
       https.end();
     } else {
-      sendStatusViaBLE(STATUS_AUTH_FAILED, "Connection failed");
+      Serial.println("[Supabase] Connection failed.");
     }
   }
   
   delete client;
-  
+
   if (authSuccess) {
-    delay(100);
-    sendStatusViaBLE(STATUS_AUTH_SUCCESS, "Authentication successful");
-    shouldTestDatabase = true;
+    Serial.println("[Supabase] Authentication successful.");
   }
+  return authSuccess;
 }
 
 // ============================================================================
@@ -131,6 +123,11 @@ bool refreshAccessToken() {
   }
   
   delete client;
+
+  if (!success) {
+    supabaseAccessToken = "";
+  }
+
   return success;
 }
 
@@ -143,8 +140,7 @@ void testDatabaseConnection() {
   WiFiClientSecure *client = new (std::nothrow) WiFiClientSecure;
   
   if (!client) {
-    delay(50);
-    sendStatusViaBLE(STATUS_COMPLETE, "Provisioning complete");
+    Serial.println("[Supabase] DB test skipped – client alloc failed.");
     return;
   }
   
@@ -165,6 +161,5 @@ void testDatabaseConnection() {
   }
   
   delete client;
-  delay(1000);
-  sendStatusViaBLE(STATUS_COMPLETE, "Provisioning complete");
+  Serial.println("[Supabase] DB connection test complete.");
 }

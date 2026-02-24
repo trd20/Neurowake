@@ -210,195 +210,159 @@ void updateNightMetrics() {
 
 bool isInAwakeningWindow() {
   if (!awakeningWindow.isActive) return false;
-  
+
   struct tm timeinfo;
   if (!getLocalTime(&timeinfo)) {
-    Serial.println("⚠️ Failed to get local time for awakening check");
+    Serial.println("[Sleep] Failed to get local time");
     return false;
   }
-  
+
   int currentMinutes = timeinfo.tm_hour * 60 + timeinfo.tm_min;
-  int startMinutes = awakeningWindow.startHour * 60 + awakeningWindow.startMinute;
-  int endMinutes = awakeningWindow.endHour * 60 + awakeningWindow.endMinute;
-  
-  return (currentMinutes >= startMinutes && currentMinutes <= endMinutes);
+  int startMinutes   = awakeningWindow.startHour * 60 + awakeningWindow.startMinute;
+  int endMinutes     = awakeningWindow.endHour   * 60 + awakeningWindow.endMinute;
+
+  if (startMinutes <= endMinutes) {
+    // Normal window (does not cross midnight)
+    return (currentMinutes >= startMinutes && currentMinutes <= endMinutes);
+  } else {
+    // Window crosses midnight (e.g. 23:00 – 01:00)
+    return (currentMinutes >= startMinutes || currentMinutes <= endMinutes);
+  }
 }
+
+// Static conversion buffer – avoids heap allocation on every cycle.
+static double ecgDataDouble[ECG_BUFFER_SIZE];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// a) Feature extraction and XGBoost prediction
+// ─────────────────────────────────────────────────────────────────────────────
+
+static SleepStage analyzeECG(double* ecgBuffer, uint16_t length) {
+  double features[32];
+  extractFeatures(ecgBuffer, length, features);
+
+  float featuresFloat[32];
+  for (uint8_t i = 0; i < 32; i++) {
+    featuresFloat[i] = (float)features[i];
+  }
+
+  uint8_t predictedClass = xgboost_predict_class(featuresFloat);
+  Serial.printf("[ML] Predicted class: %u\n", predictedClass);
+
+  switch (predictedClass) {
+    case 0:  return STAGE_AWAKE;
+    case 1:  return STAGE_LIGHT_SLEEP;
+    case 2:  return STAGE_DEEP_SLEEP;
+    case 3:  return STAGE_REM;
+    default: return STAGE_UNKNOWN;
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// b) Duration counters, REM latency, sleep efficiency
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void updateSleepMetrics(SleepStage stage) {
+  totalDuration += 30;  // each cycle represents 30 seconds of data
+
+  if (stage != lastSleepStage) {
+    Serial.printf("[Sleep] Stage: %s -> %s\n",
+                  getSleepStageName(lastSleepStage).c_str(),
+                  getSleepStageName(stage).c_str());
+    if (stage == STAGE_AWAKE &&
+        (lastSleepStage == STAGE_LIGHT_SLEEP ||
+         lastSleepStage == STAGE_DEEP_SLEEP  ||
+         lastSleepStage == STAGE_REM)) {
+      awakenings++;
+    }
+    lastSleepStage = stage;
+  }
+  currentSleepStage = stage;
+
+  if      (stage == STAGE_DEEP_SLEEP)  deepSleepSeconds  += 30;
+  else if (stage == STAGE_REM)         remSleepSeconds   += 30;
+  else if (stage == STAGE_LIGHT_SLEEP) lightSleepSeconds += 30;
+
+  if (stage == STAGE_REM && remLatency == 0)       remLatency = totalDuration;
+  if ((stage == STAGE_LIGHT_SLEEP ||
+       stage == STAGE_DEEP_SLEEP  ||
+       stage == STAGE_REM) && sleepOnset == 0)     sleepOnset = totalDuration;
+
+  totalCyclesProcessed++;
+
+  uint32_t totalSleepSec = deepSleepSeconds + remSleepSeconds + lightSleepSeconds;
+  uint32_t awakeSeconds  = totalDuration > totalSleepSec ? totalDuration - totalSleepSec : 0;
+  uint32_t awakeCycles   = awakeSeconds / 30;
+  uint32_t sleepCycles   = totalCyclesProcessed > awakeCycles ? totalCyclesProcessed - awakeCycles : 0;
+  sleepEfficiency = (totalCyclesProcessed > 0)
+                    ? (sleepCycles * 100.0f / totalCyclesProcessed) : 0.0f;
+
+  Serial.printf("[Sleep] %s  Deep:%s  REM:%s  Light:%s  Eff:%.1f%%\n",
+                formatDuration(totalDuration).c_str(),
+                formatDuration(deepSleepSeconds).c_str(),
+                formatDuration(remSleepSeconds).c_str(),
+                formatDuration(lightSleepSeconds).c_str(),
+                sleepEfficiency);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// c) Awakening window logic and beacon sleep command
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void controlBeacon(SleepStage stage) {
+  uint32_t beaconSleepSec = 300;  // default: 5-minute sleep between cycles
+
+  if (isInAwakeningWindow()) {
+    beaconSleepSec = 0;  // continuous readings during the wake window
+
+    bool optimalWake = (stage == STAGE_LIGHT_SLEEP ||
+                        stage == STAGE_REM          ||
+                        stage == STAGE_AWAKE)
+                       && (deepSleepSeconds >= 3600);  // at least 60 min deep sleep
+
+    if (optimalWake) {
+      Serial.println("[Sleep] Optimal wake condition – activating alarm.");
+      updateNightMetrics();
+      sendSleepCommand(86400);  // tell beacon to sleep for the day
+      return;
+    }
+  }
+
+  sendSleepCommand(beaconSleepSec);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// d) Supabase HTTPS POST
+// ─────────────────────────────────────────────────────────────────────────────
+
+static void logToDatabase(SleepStage stage) {
+  sendSleepStageToSupabase(stage);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Main entry point – called from loop() when ecgDataComplete is set
+// ─────────────────────────────────────────────────────────────────────────────
 
 void processECGData() {
   if (currentNightId == 0) {
     fetchCurrentNightData();
   }
-  
-  Serial.println("\n[ML] Processing ECG data...");
-  Serial.printf("[MEM] Free heap before processing: %d bytes\n", ESP.getFreeHeap());
-  
-  currentState = STATE_PROCESSING_DATA;
 
-// ------------------------------------------------------------------------------------------------------------------------
-// Feature extraction and XGBoost model prediction
-// ------------------------------------------------------------------------------------------------------------------------
-  
-  // CRITICAL: Use heap allocation instead of stack to prevent overflow
-  // Stack allocation would use 12KB+ which causes crash
-  double* ecgDataDouble = (double*)malloc(ECG_BUFFER_SIZE * sizeof(double));
-  if (ecgDataDouble == nullptr) {
-    Serial.println("[ERROR] Failed to allocate memory for ECG conversion");
-    currentState = STATE_OPERATIONAL;
-    return;
-  }
-  
-  // Convert ECG data from uint16_t to double for feature extraction
+  Serial.printf("[ML] Processing %u samples. Free heap: %u B\n",
+                (unsigned)ecgBufferIndex, (unsigned)ESP.getFreeHeap());
+
+  // Populate the static double buffer (no heap allocation)
   for (uint16_t i = 0; i < ecgBufferIndex; i++) {
     ecgDataDouble[i] = (double)ecgDataBuffer[i];
   }
-  
-  // Extract 32 features from the ECG signal
-  double features[32];
-  extractFeatures(ecgDataDouble, ecgBufferIndex, features);
-  
-  // Free the large array immediately after use
-  free(ecgDataDouble);
-  ecgDataDouble = nullptr;
-  
-  // Convert features to float for XGBoost model
-  float featuresFloat[32];
-  for (uint8_t i = 0; i < 32; i++) {
-    featuresFloat[i] = (float)features[i];
-  }
-  
-  // Predict sleep stage using XGBoost model
-  uint8_t predictedClass = xgboost_predict_class(featuresFloat);
-  
-  Serial.printf("[MEM] Free heap after prediction: %d bytes\n", ESP.getFreeHeap());
-  
-  // Map model output to SleepStage enum
-  // Model classes: 0=Awake, 1=Light, 2=Deep, 3=REM
-  SleepStage detectedStage;
-  switch (predictedClass) {
-    case 0:
-      detectedStage = STAGE_AWAKE;
-      break;
-    case 1:
-      detectedStage = STAGE_LIGHT_SLEEP;
-      break;
-    case 2:
-      detectedStage = STAGE_DEEP_SLEEP;
-      break;
-    case 3:
-      detectedStage = STAGE_REM;
-      break;
-    default:
-      detectedStage = STAGE_UNKNOWN;
-      break;
-  }
-  
-  Serial.printf("[ML] Model prediction: Class %d -> %s\n", 
-                predictedClass, 
-                getSleepStageName(detectedStage).c_str());
 
-// ------------------------------------------------------------------------------------------------------------------------
-// Update sleep metrics and send commands to beacon based on detected stage and awakening window
-// ------------------------------------------------------------------------------------------------------------------------
-  // Update total duration (30 seconds per cycle)
-  totalDuration += 30;
-  
-  // Check for stage change and log to database
-  if (detectedStage != lastSleepStage) {
-    Serial.printf("[SLEEP] Stage changed: %s -> %s\n", 
-                  getSleepStageName(lastSleepStage).c_str(),
-                  getSleepStageName(detectedStage).c_str());
-    
-    sendSleepStageToSupabase(detectedStage);
-    
-    // Track awakenings (transition from sleep to awake)
-    if (detectedStage == STAGE_AWAKE && lastSleepStage >= STAGE_LIGHT_SLEEP) {
-      awakenings++;
-    }
-    
-    lastSleepStage = detectedStage;
-  }
-  
-  currentSleepStage = detectedStage;
-  
-  // Update stage-specific durations
-  if (currentSleepStage == STAGE_DEEP_SLEEP) {
-    deepSleepSeconds += 30;
-  } else if (currentSleepStage == STAGE_REM) {
-    remSleepSeconds += 30;
-  } else if (currentSleepStage == STAGE_LIGHT_SLEEP) {
-    lightSleepSeconds += 30;
-  }
-  
-  // Track REM latency (time to first REM)
-  if (currentSleepStage == STAGE_REM && remLatency == 0) {
-    remLatency = totalDuration;
-  }
-  
-  // Track sleep onset (time to first sleep stage)
-  if (currentSleepStage > STAGE_AWAKE && sleepOnset == 0) {
-    sleepOnset = totalDuration;
-  }
-  
-  totalCyclesProcessed++;
-  
-  // Calculate sleep efficiency
-  uint32_t sleepCycles = totalCyclesProcessed - awakenings;
-  uint32_t awakeCycles = 0;
-  
-  // Count awake cycles from duration
-  uint32_t totalSleepSeconds = deepSleepSeconds + remSleepSeconds + lightSleepSeconds;
-  uint32_t awakeSeconds = totalDuration - totalSleepSeconds;
-  awakeCycles = awakeSeconds / 30;
-  
-  sleepCycles = totalCyclesProcessed - awakeCycles;
-  sleepEfficiency = (totalCyclesProcessed > 0) ? (sleepCycles * 100.0 / totalCyclesProcessed) : 0.0;
-  
-  Serial.printf("Duration: %s | Deep: %s | REM: %s | Light: %s | Awakenings: %lu | Efficiency: %.1f%%\n",
-                formatDuration(totalDuration).c_str(),
-                formatDuration(deepSleepSeconds).c_str(),
-                formatDuration(remSleepSeconds).c_str(),
-                formatDuration(lightSleepSeconds).c_str(),
-                awakenings,
-                sleepEfficiency);
-  
-  // ========================================
-  // AWAKENING DECISION LOGIC
-  // ========================================
-  
-  bool shouldWakeUser = false;
-  uint32_t BeaconSleepDuration = 0;  // 0 = continuous, >0 = sleep for N seconds
-  
-  bool inWindow = isInAwakeningWindow();
-  
-  if (inWindow) {
-    BeaconSleepDuration = 0;
-    
-    if ((currentSleepStage == STAGE_LIGHT_SLEEP || 
-         currentSleepStage == STAGE_REM || 
-         currentSleepStage == STAGE_AWAKE) && 
-        deepSleepSeconds >= 3600) {  // At least 60 minutes of deep sleep
-      shouldWakeUser = true;
-      Serial.println("🎯 Optimal wake condition met!");
-    }
-  } else {
-    BeaconSleepDuration = 300;
-  }
-  
-  // Send sleep command to beacon
-  currentState = STATE_SENDING_COMMAND;
-  sendSleepCommand(BeaconSleepDuration);
-  
-  if (shouldWakeUser) {
-    Serial.println("\n⏰ Activating smart alarm...");
-    
-    updateNightMetrics();
-    
-    BeaconSleepDuration = 86400;
-    sendSleepCommand(BeaconSleepDuration);
-  }
-  
-  // Reset for next cycle
-  ecgBufferIndex = 0;
+  SleepStage prevStage = lastSleepStage;  // capture before metrics update
+  SleepStage stage     = analyzeECG(ecgDataDouble, ecgBufferIndex);
+
+  updateSleepMetrics(stage);
+  controlBeacon(stage);
+  if (stage != prevStage) logToDatabase(stage);
+
+  ecgBufferIndex  = 0;
   ecgDataComplete = false;
-  currentState = STATE_OPERATIONAL;
 }
