@@ -1,7 +1,13 @@
 # Neurowake — Database Reference
 
-**Supabase project:** `Neurowake` · Region: `eu-west-2` · Engine: PostgreSQL 15  
-All tables are in the `public` schema with **Row Level Security (RLS) enabled**. Authentication is handled by `auth.users` (Supabase Auth).
+The Neurowake database is the central data layer shared by all three system components — the **Station** (ESP32 edge device), the **App** (React Native), and the **Beacon** (BLE peripheral, indirectly).
+
+It is hosted on **Supabase** and serves two primary roles:
+
+1. **Sleep scheduling** — the App writes the user's intended bedtime, wake target, and awakening window before sleep; the Station reads this to know when to trigger the smart alarm.
+2. **Sleep data storage** — the Station streams real-time sleep stage transitions and writes summarised metrics at wake-up; the App reads both to render the dashboard, hypnogram, and historical metrics.
+
+All tables live in the `public` schema with **Row Level Security (RLS)** enforced — every row is scoped to the authenticated user via `auth.users`. The Station authenticates as the user via a Supabase JWT entered once at provisioning; the App uses the standard Supabase session.
 
 ---
 
