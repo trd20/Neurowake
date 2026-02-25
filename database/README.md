@@ -7,13 +7,16 @@ All tables are in the `public` schema with **Row Level Security (RLS) enabled**.
 
 ## Schema Overview
 
-```
-auth.users  (Supabase Auth)
-    │
-    ├──▶  public.user_info     (1 : 1)   — profile data
-    ├──▶  public.nights        (1 : N)   — one row per sleep session
-              │
-              └──▶  public.sleep_data   (1 : N)   — time-series stage log
+```mermaid
+graph TD
+    AU["auth.users — Supabase Auth"]
+    UI["public.user_info"]
+    N["public.nights"]
+    SD["public.sleep_data"]
+
+    AU -->|"1 : 1 — profile data"| UI
+    AU -->|"1 : N — sleep sessions"| N
+    N  -->|"1 : N — time-series stage log"| SD
 ```
 
 ---
@@ -79,20 +82,32 @@ High-frequency time-series log. Each row records a **sleep stage transition** as
 
 ## Component Interactions
 
-```
-┌──────────────────────────────────────────────────────────────────────────────────┐
-│                         Supabase (PostgreSQL + Auth)                             │
-│                                                                                  │
-│   auth.users ◀──── auth.users ──────────────────────────────────────────────┐  │
-│   user_info  ◀──── R/W ─────────────── App (Settings)                       │  │
-│   nights     ◀──── R/W ─────────────── App (Awakening screen)               │  │
-│   nights     ◀──── R   ─────────────── App (Dashboard, Metrics)             │  │
-│   sleep_data ◀──── R   ─────────────── App (Dashboard hypnogram)            │  │
-│                                                                               │  │
-│   nights     ◀──── R   ─────────────── Station (fetch awakening window)      │  │
-│   sleep_data ◀──── W   ─────────────── Station (POST stage transitions)      │  │
-│   nights     ◀──── W   ─────────────── Station (PATCH metrics at wake-up)    │  │
-└──────────────────────────────────────────────────────────────────────────────────┘
+```mermaid
+graph LR
+    subgraph Hardware
+        Beacon["Beacon — ESP32 BLE"]
+        Station["Station — ESP32 WiFi"]
+    end
+
+    subgraph Supabase["Supabase — PostgreSQL + Auth"]
+        AU[auth.users]
+        UI[user_info]
+        N[nights]
+        SD[sleep_data]
+    end
+
+    App["App — React Native"]
+
+    Beacon  -- "BLE sensor data" -->       Station
+    Station -- "R: fetch window" -->        N
+    Station -- "W: stage transitions" -->   SD
+    Station -- "W: metrics patch" -->       N
+    App     -- "R/W: schedule night" -->    N
+    App     -- "R: dashboard & metrics" --> N
+    App     -- "R: hypnogram" -->           SD
+    App     -- "R/W: profile" -->           UI
+    App     -- "auth" -->                   AU
+    Station -- "auth" -->                   AU
 ```
 
 ### Neurowake Beacon *(ESP32)*
@@ -152,10 +167,3 @@ sequenceDiagram
 ```
 
 ---
-
-## Security
-
-- All tables use **RLS**; users can only access rows where `user_id = auth.uid()`.
-- `sleep_data` duplicates `user_id` (denormalized) to allow efficient RLS filtering without a join.
-- The Station authenticates as the user via a Bearer JWT; it cannot access other users' records.
-- The App uses the Supabase JS client with the authenticated session.
