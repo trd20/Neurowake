@@ -9,24 +9,6 @@ It is hosted on **Supabase** and serves two primary roles:
 
 All tables live in the `public` schema with **Row Level Security (RLS)** enforced — every row is scoped to the authenticated user via `auth.users`. The Station authenticates as the user via a Supabase JWT entered once at provisioning; the App uses the standard Supabase session.
 
----
-
-## Schema Overview
-
-```mermaid
-graph TD
-    AU["auth.users — Supabase Auth"]
-    UI["public.user_info"]
-    N["public.nights"]
-    SD["public.sleep_data"]
-
-    AU -->|"1 : 1 — profile data"| UI
-    AU -->|"1 : N — sleep sessions"| N
-    N  -->|"1 : N — time-series stage log"| SD
-```
-
----
-
 ## Tables
 
 ### `auth.users` *(managed by Supabase Auth)*
