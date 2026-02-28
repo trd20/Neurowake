@@ -14,30 +14,31 @@ The Beacon operates as a **pure BLE peripheral** — it has no network connectiv
 4. **Sleep** — aggressively gate power between recording cycles to minimise average current draw.
 
 ```mermaid
-graph TD
-    subgraph Beacon["Neurowake Beacon"]
-        S(["AD8232\nEOG Sensor"])
-        S -->|"samples every 20 ms"| B(["30 s Data Buffer"])
-        B -->|"BLE stream"| T(["BLE Transmitter"])
+sequenceDiagram
+    participant User as User
+    participant App as App
+    participant Beacon as Beacon
+    participant Station as Station
+    participant DB as Supabase
+
+    User->>App: Set bedtime & wake window
+    App->>DB: Save sleep schedule
+
+    Note over Beacon,Station: User goes to sleep — Beacon begins advertising
+
+    Station->>Beacon: Scan, detect & connect
+
+    loop Every ~33 s throughout the night
+        Beacon->>Beacon: Record 30 s of EOG data
+        Beacon->>Station: Stream buffered EOG data over BLE
+        Station->>Station: Classify sleep stage
+        Station->>DB: Log stage transition
+        Beacon->>Beacon: Power-saving sleep (1.5 s)
     end
 
-    subgraph Station["Neurowake Station"]
-        R(["BLE Receiver"])
-        R --> M(["Sleep Stage\nClassification"])
-        M --> U(["Smart Alarm\nLogic"])
-    end
-
-    subgraph Cloud["Supabase"]
-        DB(["Sleep Database"])
-    end
-
-    subgraph App["Neurowake App"]
-        UI(["Dashboard &\nHypnogram"])
-    end
-
-    T -- "BLE (wireless)" --> R
-    U -- "HTTPS" --> DB
-    DB -- "REST API" --> UI
+    Station->>DB: Write final sleep metrics
+    App->>DB: Fetch night summary
+    User->>App: View hypnogram & sleep report
 ```
 
 ---
@@ -79,7 +80,7 @@ The BLE setup exposes a **custom EOG service** with two channels:
 | **Data stream** | Beacon → Station | Continuously pushes buffered EOG samples to the Station after each recording epoch |
 | **Command channel** | Station → Beacon | Allows the Station to send control instructions to the Beacon |
 
-Once the Station connects, the Beacon automatically negotiates a **high-throughput BLE link** — upgrading the radio speed, packet size, and connection timing to transfer a full 30-second epoch as fast as possible before entering sleep. The entire 1,500-sample buffer is delivered in roughly 2 seconds.
+Once the Station connects, the Beacon automatically negotiates a **high-throughput BLE link** — upgrading the radio speed, packet size, and connection timing to transfer a full 30-second epoch as fast as possible before entering sleep. 
 
 The Beacon continuously **broadcasts its presence** (advertising) until the Station connects. If the connection drops for any reason, it immediately resumes advertising and waits for the Station to reconnect.
 
@@ -116,52 +117,28 @@ __WFI();   // CPU enters low-power sleep here; wakes on next interrupt
 
 ### 4.3 Power Timeline per Epoch
 
-```
-│← 30 s Recording →│← ~2 s TX →│← 1.5 s Sleep →│← 30 s Recording →│
-│                   │            │                │                   │
-│  AD8232 ON        │ AD8232 OFF │ Flash DPD      │  AD8232 ON        │
-│  ADC sampling     │ BLE notify │ WFI sleep      │  ADC sampling     │
-│  HIGH current     │ PEAK radio │ < 5 µA CPU     │  HIGH current     │
-```
-
----
-
-## 5. Operation Lifecycle
-
-### 5.1 System Operation Sequence
-
 ```mermaid
-sequenceDiagram
-    participant User as User
-    participant App as App
-    participant Beacon as Beacon
-    participant Station as Station
-    participant DB as Supabase
-
-    User->>App: Set bedtime & wake window
-    App->>DB: Save sleep schedule
-
-    Note over Beacon,Station: User goes to sleep
-
-    Beacon->>Station: Detected via BLE scan
-    Station->>Beacon: Connect & configure high-speed link
-
-    loop Every ~33 seconds throughout the night
-        Beacon->>Beacon: Record 30 s of EOG data
-        Beacon->>Station: Stream EOG data over BLE
-        Station->>Station: Classify sleep stage (XGBoost)
-        Station->>DB: Log sleep stage transition
-        Beacon->>Beacon: Power-saving sleep (1.5 s)
-    end
-
-    Station->>DB: Write final sleep metrics
-    User->>App: View hypnogram & sleep report
-    App->>DB: Fetch night summary
+gantt
+    title Beacon Power States — Single Epoch (~33.5 s)
+    dateFormat  s
+    axisFormat  %Ss
+    section Sensor
+        AD8232 active (EOG sampling)  : active,  0, 30s
+        AD8232 off                    : done,    30s, 33s
+        AD8232 off (sleep)            : done,    33s, 35s
+    section BLE Radio
+        Radio idle                    : done,    0, 30s
+        Transmitting (peak current)   : crit,    30s, 33s
+        Radio idle                    : done,    33s, 35s
+    section CPU
+        Active (ADC sampling loop)    : active,  0, 30s
+        Active (BLE TX)               : active,  30s, 33s
+        WFI sleep (< 5 uA)            : done,    33s, 35s
 ```
 
 ---
 
-## 6. File Structure
+## 5. File Structure
 
 ```
 neurowake beacon/
@@ -171,27 +148,6 @@ neurowake beacon/
 ├── include/                # Project-local headers (currently empty)
 ├── lib/                    # Project-local libraries (currently empty)
 └── test/                   # Unit test placeholder
-```
-
-## 7. Integration with the Neurowake System
-
-The Beacon is the **upstream data source** in the full Neurowake pipeline. No direct network or database interaction occurs on the Beacon itself.
-
-```mermaid
-graph LR
-    subgraph Beacon["Neurowake Beacon (nRF52840)"]
-        AD["AD8232\nEOG Sensor"] --> ADC["12-bit ADC\n50 Hz"]
-        ADC --> BUF["uint16_t[1500]\nSRAM Buffer"]
-        BUF --> BLEP["BLE GATT\nNOTIFY"]
-    end
-
-    subgraph Station["Neurowake Station (ESP32)"]
-        BLEC["BLE GATT\nClient"] --> FE["Feature\nExtraction (.c)"]
-        FE --> XGB["XGBoost\nInference"]
-        XGB --> DB["Supabase\nREST API"]
-    end
-
-    BLEP -- "244 B packets\n2M PHY / 247 MTU" --> BLEC
 ```
 
 > See the [Station README](../neurowake%20station/) and [Database README](../database/README.md) for downstream processing and storage details.
