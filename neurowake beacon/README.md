@@ -15,23 +15,23 @@ The Beacon operates as a **pure BLE peripheral** — it has no network connectiv
 
 ```mermaid
 graph TD
-    subgraph Beacon["🔵 Neurowake Beacon"]
+    subgraph Beacon["Neurowake Beacon"]
         S(["AD8232\nEOG Sensor"])
         S -->|"samples every 20 ms"| B(["30 s Data Buffer"])
         B -->|"BLE stream"| T(["BLE Transmitter"])
     end
 
-    subgraph Station["🟢 Neurowake Station"]
+    subgraph Station["Neurowake Station"]
         R(["BLE Receiver"])
         R --> M(["Sleep Stage\nClassification"])
         M --> U(["Smart Alarm\nLogic"])
     end
 
-    subgraph Cloud["☁️ Supabase"]
+    subgraph Cloud["Supabase"]
         DB(["Sleep Database"])
     end
 
-    subgraph App["📱 Neurowake App"]
+    subgraph App["Neurowake App"]
         UI(["Dashboard &\nHypnogram"])
     end
 
@@ -132,11 +132,11 @@ __WFI();   // CPU enters low-power sleep here; wakes on next interrupt
 
 ```mermaid
 sequenceDiagram
-    participant User as 👤 User
-    participant App as 📱 App
-    participant Beacon as 🔵 Beacon
-    participant Station as 🟢 Station
-    participant DB as ☁️ Supabase
+    participant User as User
+    participant App as App
+    participant Beacon as Beacon
+    participant Station as Station
+    participant DB as Supabase
 
     User->>App: Set bedtime & wake window
     App->>DB: Save sleep schedule
