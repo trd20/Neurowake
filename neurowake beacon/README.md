@@ -115,28 +115,6 @@ __WFI();   // CPU enters low-power sleep here; wakes on next interrupt
 
 > The first `__WFI` + `__SEV` ensures any already-pending event is consumed before the true sleep `__WFI`, preventing an immediate spurious wake. This technique is documented in ARM Cortex-M architecture reference and validated on the Seeed XIAO BLE (nRF52840).
 
-### 4.3 Power Timeline per Epoch
-
-```mermaid
-gantt
-    title Beacon Power States — Single Epoch (~33.5 s)
-    dateFormat  X
-    axisFormat  %Ss
-    section Sensor
-        AD8232 active (EOG sampling)  : active, 0, 30
-        AD8232 off                    : done,   30, 32
-        AD8232 off (sleep)            : done,   32, 34
-    section BLE Radio
-        Radio idle                    : done,   0, 30
-        Transmitting (peak current)   : crit,   30, 32
-        Radio idle                    : done,   32, 34
-    section CPU
-        Active (ADC sampling loop)    : active, 0, 30
-        Active (BLE TX)               : active, 30, 32
-        WFI sleep (< 5 uA)            : done,   32, 34
-```
-
----
 
 ## 5. File Structure
 
