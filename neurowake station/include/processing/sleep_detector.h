@@ -1,7 +1,15 @@
 /*
  * Neurowake Station - Sleep Detector
- * 
- * ECG data processing and sleep stage detection
+ *
+ * Top-level orchestrator for the sleep classification pipeline.  Owns
+ * the shared type definitions (SleepStage, AwakeningWindow) and the
+ * public processECGData() entry point.  All business logic is delegated
+ * to the following sub-modules:
+ *
+ *   sleep_stage_classifier — raw samples to SleepStage enum
+ *   sleep_metrics          — per-night metric accumulators
+ *   awakening_manager      — smart alarm decision logic
+ *   sleep_database         — Supabase HTTPS interactions
  */
 
 #ifndef SLEEP_DETECTOR_H
@@ -9,7 +17,12 @@
 
 #include <Arduino.h>
 
-// Sleep stages
+// --------------------------------------------------------------------------------
+// Shared Type Definitions
+// --------------------------------------------------------------------------------
+
+// Sleep stage encoding.  Values 0-3 are shared with the XGBoost model,
+// the database schema, and the mobile app hypnogram renderer.
 enum SleepStage {
   STAGE_AWAKE,
   STAGE_LIGHT_SLEEP,
@@ -18,7 +31,7 @@ enum SleepStage {
   STAGE_UNKNOWN
 };
 
-// Awakening window configuration
+// Time window within which the smart alarm is permitted to fire.
 struct AwakeningWindow {
   uint8_t startHour;
   uint8_t startMinute;
@@ -27,41 +40,32 @@ struct AwakeningWindow {
   bool isActive;
 };
 
+// --------------------------------------------------------------------------------
+// Stage Tracking (owned by sleep_detector.cpp)
+// --------------------------------------------------------------------------------
+
 extern SleepStage currentSleepStage;
 extern SleepStage lastSleepStage;
-extern AwakeningWindow awakeningWindow;
-extern uint32_t totalCyclesProcessed;
-extern uint64_t currentNightId;
+extern uint32_t   totalCyclesProcessed;
 
-// Sleep metrics (in seconds)
-extern uint32_t totalDuration;
-extern uint32_t deepSleepSeconds;
-extern uint32_t remSleepSeconds;
-extern uint32_t lightSleepSeconds;
-extern uint32_t awakenings;
-extern uint32_t remLatency;
-extern uint32_t sleepOnset;
-extern float sleepEfficiency;
+// --------------------------------------------------------------------------------
+// Public API
+// --------------------------------------------------------------------------------
 
-// Fetch latest night data from database
-bool fetchCurrentNightData();
-
-// Process ECG data and detect sleep stage
+/**
+ * Process a complete EOG epoch received from the Beacon.
+ *
+ * Orchestrates classification, metric accumulation, stage-change
+ * detection and database logging, awakening evaluation, beacon power
+ * management, and smart alarm triggering.  Resets the shared ECG
+ * buffer on completion.
+ *
+ * Signature is unchanged from the original monolithic implementation
+ * so that main.cpp call sites require no modification.
+ *
+ * Side effects: mutates global state across all sub-modules, performs
+ *               network I/O, may trigger the hardware alarm.
+ */
 void processECGData();
-
-// Format seconds to HH:mm string
-String formatDuration(uint32_t seconds);
-
-// Send sleep stage change to Supabase
-void sendSleepStageToSupabase(SleepStage stage);
-
-// Update night metrics in database
-void updateNightMetrics();
-
-// Check if current time is in awakening window
-bool isInAwakeningWindow();
-
-// Get sleep stage name as string
-String getSleepStageName(SleepStage stage);
 
 #endif // SLEEP_DETECTOR_H

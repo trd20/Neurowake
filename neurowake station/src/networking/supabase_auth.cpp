@@ -1,3 +1,11 @@
+/*
+ * Neurowake Station - Supabase Authentication
+ *
+ * Validates the Supabase session JWT provisioned by the mobile app,
+ * refreshes the access token when it expires, and provides a database
+ * connectivity check after successful authentication.
+ */
+
 #include "networking/supabase_auth.h"
 #include "core/config.h"
 #include "communication/ble_server.h"
@@ -5,9 +13,9 @@
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
 
-// ============================================================================
-// SESSION AUTHENTICATION
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Session Authentication
+// --------------------------------------------------------------------------------
 
 // Verify Supabase session by validating access token
 void authenticateWithSession() {
@@ -85,9 +93,9 @@ void authenticateWithSession() {
   }
 }
 
-// ============================================================================
-// TOKEN REFRESH
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Token Refresh
+// --------------------------------------------------------------------------------
 
 // Refresh expired access token using refresh token
 bool refreshAccessToken() {
@@ -134,9 +142,9 @@ bool refreshAccessToken() {
   return success;
 }
 
-// ============================================================================
-// DATABASE VERIFICATION
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Database Verification
+// --------------------------------------------------------------------------------
 
 // Test database connection by querying user's sleep data
 void testDatabaseConnection() {

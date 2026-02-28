@@ -1,3 +1,11 @@
+/*
+ * Neurowake Station - WiFi Manager
+ *
+ * Performs Wi-Fi network scanning (with retry logic to handle the shared
+ * 2.4 GHz BLE+WiFi radio) and manages the connection lifecycle.  Scan
+ * results are forwarded to the mobile app via the BLE provisioning server.
+ */
+
 #include "networking/wifi_manager.h"
 #include "core/config.h"
 #include "communication/ble_server.h"
@@ -13,9 +21,9 @@ int networkCount = 0;
 String selectedSSID = "";
 String selectedPassword = "";
 
-// ============================================================================
-// UTILITY FUNCTIONS
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Utility Functions
+// --------------------------------------------------------------------------------
 
 // Convert encryption type enum to readable string
 String getEncryptionType(int encType) {
@@ -41,22 +49,22 @@ String getSignalQuality(int rssi) {
   return "VeryWeak";
 }
 
-// ============================================================================
-// WIFI MANAGEMENT
-// ============================================================================
+// --------------------------------------------------------------------------------
+// WiFi Management
+// --------------------------------------------------------------------------------
 
 void initWiFi() {
   // Initialize WiFi with proper configuration for ESP32
-  Serial.println("📶 Initializing WiFi module...");
+  Serial.println("[INFO] Initializing WiFi module...");
   WiFi.mode(WIFI_STA);
-  WiFi.disconnect(true);  // true = erase saved credentials
-  delay(500);  // Give WiFi time to initialize
-  Serial.println("   ✅ WiFi module ready");
+  WiFi.disconnect(true);  // Erase any cached credentials from a previous session.
+  delay(500);
+  Serial.println("[OK] WiFi module ready");
 }
 
 // Scan for available WiFi networks and send to mobile app
 void scanNetworks() {
-  Serial.println("\n🔍 Starting WiFi network scan...");
+  Serial.println("\n[SCAN] Starting WiFi network scan...");
   sendStatusViaBLE(STATUS_SCANNING, "Scanning WiFi networks");
   currentState = STATE_SCANNING_WIFI;
   
@@ -67,7 +75,7 @@ void scanNetworks() {
   
   // CRITICAL: ESP32 shares a single 2.4GHz radio between BLE and WiFi.
   // Give the radio time to stabilize after BLE activity before scanning.
-  Serial.println("   ⏳ Preparing radio for WiFi scan...");
+  Serial.println("   [INFO] Preparing radio for WiFi scan...");
   delay(1000);
   
   // Perform scan with retry logic
@@ -77,7 +85,7 @@ void scanNetworks() {
   
   while (attempts < MAX_ATTEMPTS) {
     attempts++;
-    Serial.printf("   📡 Scanning (attempt %d/%d)...\n", attempts, MAX_ATTEMPTS);
+    Serial.printf("   [SCAN] Scanning (attempt %d/%d)\n", attempts, MAX_ATTEMPTS);
     
     // WiFi.scanNetworks(async=false, show_hidden=false, passive=false, max_ms_per_chan=0)
     //   show_hidden=false : hidden networks have empty SSIDs, useless for user selection
@@ -85,14 +93,14 @@ void scanNetworks() {
     //                        (critical when BLE is active - the radio time-shares)
     n = WiFi.scanNetworks(false, false, false, 0);
     
-    Serial.printf("   → Raw result: %d\n", n);
+    Serial.printf("   - Raw result: %d\n", n);
     
     if (n > 0) break;  // Found networks, stop retrying
     
     if (n == 0) {
-      Serial.println("   ⚠️ No networks found, retrying after delay...");
+      Serial.println("   [WARN] No networks found, retrying after delay...");
     } else if (n == WIFI_SCAN_FAILED) {
-      Serial.println("   ⚠️ Scan failed (radio busy?), retrying...");
+      Serial.println("   [WARN] Scan failed (radio busy?), retrying...");
     }
     
     if (attempts < MAX_ATTEMPTS) {
@@ -105,8 +113,8 @@ void scanNetworks() {
   
   if (n <= 0) {
     networkCount = 0;
-    Serial.println("   ❌ No networks detected after " + String(MAX_ATTEMPTS) + " attempts");
-    Serial.println("   💡 Tip: The BLE+WiFi radio may need a device reset");
+    Serial.println("   [WARN] No networks detected after " + String(MAX_ATTEMPTS) + " attempts");
+    Serial.println("   [INFO] The BLE+WiFi radio may need a device reset");
     sendStatusViaBLE(STATUS_ERROR, "No WiFi networks found - try again");
     return;
   }
@@ -157,7 +165,7 @@ void scanNetworks() {
     }
   }
   
-  Serial.println("\n   📋 Unique networks (sorted by signal):");
+  Serial.println("\n   Unique networks (sorted by signal):");
   for (int i = 0; i < min(5, networkCount); i++) {
     Serial.printf("      %d. %s (%ddBm - %s) [%s]\n", 
                   i+1, 

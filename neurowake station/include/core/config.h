@@ -1,7 +1,9 @@
 /*
  * Neurowake Station - Configuration
- * 
- * All configuration constants and global state variables
+ *
+ * Compile-time constants, pin assignments, BLE UUIDs, state machine
+ * enumeration, and extern declarations for all global state shared
+ * across modules.
  */
 
 #ifndef CONFIG_H
@@ -11,11 +13,15 @@
 #include <BLEDevice.h>
 #include <BLEServer.h>
 
-// ==================== NTP CONFIGURATION ====================
+// --------------------------------------------------------------------------------
+// NTP Configuration
+// --------------------------------------------------------------------------------
 extern const char* NTP_SERVER;
 extern const char* TIMEZONE;
 
-// ==================== SUPABASE CONFIGURATION ====================
+// --------------------------------------------------------------------------------
+// Supabase Configuration
+// --------------------------------------------------------------------------------
 extern const char* SUPABASE_URL;
 extern const char* SUPABASE_ANON_KEY;
 
@@ -24,7 +30,9 @@ extern String supabaseAccessToken;
 extern String supabaseRefreshToken;
 extern String authenticatedUserId;
 
-// ==================== BLE CONFIGURATION ====================
+// --------------------------------------------------------------------------------
+// BLE Configuration
+// --------------------------------------------------------------------------------
 #define BLE_DEVICE_NAME "Neurowake-Station"
 
 // BLE Service UUID (shared with Beacon)
@@ -60,7 +68,9 @@ extern String authenticatedUserId;
 #define STATUS_COMPLETE           "COMPLETE"
 #define STATUS_ERROR              "ERROR"
 
-// ==================== HARDWARE CONFIGURATION ====================
+// --------------------------------------------------------------------------------
+// Hardware Pin Assignments
+// --------------------------------------------------------------------------------
 // LED Configuration
 constexpr int ledPin = 9;
 
@@ -78,7 +88,9 @@ constexpr uint8_t Oled_SDA_Pin = 5;
 constexpr uint8_t Oled_SCL_Pin = 6;
 constexpr uint8_t Oled_I2C_Address = 0x3C;
 
-// ==================== STATE MACHINE ====================
+// --------------------------------------------------------------------------------
+// State Machine
+// --------------------------------------------------------------------------------
 enum ProvisioningState {
   STATE_IDLE,
   STATE_BLE_ADVERTISING,
@@ -102,14 +114,18 @@ enum ProvisioningState {
 
 extern ProvisioningState currentState;
 
-// ==================== CONNECTION STATE ====================
+// --------------------------------------------------------------------------------
+// Connection State
+// --------------------------------------------------------------------------------
 extern bool isWiFiConnected;
 extern bool isBLEConnected;
 extern bool isSupabaseAuthenticated;
 extern bool isBeaconConnected;
 extern bool isBeaconScanning;
 
-// ==================== FLAGS ====================
+// --------------------------------------------------------------------------------
+// Async Operation Flags
+// --------------------------------------------------------------------------------
 extern bool shouldScanWiFi;
 extern bool shouldConnectWiFi;
 extern bool shouldAuthenticate;
@@ -118,16 +134,22 @@ extern bool shouldProcessData;  // Deferred data processing flag
 extern bool wifiCredentialsReceived;
 extern bool sessionReceived;
 
-// ==================== BUTTON STATE ====================
+// --------------------------------------------------------------------------------
+// Button State
+// --------------------------------------------------------------------------------
 extern bool button1Pressed;
 extern bool button2Pressed;
 extern unsigned long lastButton1Press;
 extern unsigned long lastButton2Press;
 
-// ==================== AUDIO STATE ====================
+// --------------------------------------------------------------------------------
+// Audio State
+// --------------------------------------------------------------------------------
 extern bool isAlarmPlaying;
 
-// ==================== DISPLAY STATE ====================
+// --------------------------------------------------------------------------------
+// Display State
+// --------------------------------------------------------------------------------
 extern bool messageActive;
 extern unsigned long messageStartMillis;
 

@@ -1,3 +1,11 @@
+/*
+ * Neurowake Station - BLE Client
+ *
+ * Manages the BLE central connection to the Neurowake Beacon:
+ * scanning, connecting, receiving 30-second EOG epochs via GATT
+ * notifications, and issuing power-management commands.
+ */
+
 #include "communication/ble_client.h"
 #include "core/config.h"
 #include "processing/sleep_detector.h"
@@ -18,9 +26,9 @@ volatile bool ecgDataComplete = false;
 uint32_t dataReceptionStart = 0;
 uint16_t packetsReceived = 0;
 
-// ============================================================================
-// BLE CLIENT CALLBACKS
-// ============================================================================
+// --------------------------------------------------------------------------------
+// BLE Client Callbacks
+// --------------------------------------------------------------------------------
 
 // Beacon client connection callbacks
 class BeaconClientCallbacks : public BLEClientCallbacks {
@@ -57,9 +65,9 @@ class BeaconClientCallbacks : public BLEClientCallbacks {
   }
 };
 
-// ============================================================================
-// DATA RECEPTION
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Data Reception
+// --------------------------------------------------------------------------------
 
 // Notification callback - receives ECG data packets from Beacon
 void beaconDataNotifyCallback(BLERemoteCharacteristic* pBLERemoteCharacteristic, uint8_t* pData, size_t length, bool isNotify) {
@@ -90,9 +98,9 @@ void beaconDataNotifyCallback(BLERemoteCharacteristic* pBLERemoteCharacteristic,
   }
 }
 
-// ============================================================================
-// BEACON SCANNING & CONNECTION
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Beacon Scanning and Connection
+// --------------------------------------------------------------------------------
 
 // Scan for Neurowake Beacon device
 void startBeaconScan() {
@@ -243,9 +251,9 @@ void connectToBeacon() {
   currentState = STATE_RECEIVING_DATA;
 }
 
-// ============================================================================
-// BEACON CONTROL
-// ============================================================================
+// --------------------------------------------------------------------------------
+// Beacon Control
+// --------------------------------------------------------------------------------
 
 // Send sleep command to Beacon (0 = continuous mode, >0 = deep sleep seconds)
 void sendSleepCommand(uint32_t sleepSeconds) {

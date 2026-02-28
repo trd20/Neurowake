@@ -1,10 +1,18 @@
+/*
+ * Neurowake Station - Time Synchronisation
+ *
+ * Configures the ESP32 SNTP client and blocks until wall-clock time is
+ * available.  Accurate local time is required for the awakening window
+ * comparison in the sleep detector.
+ */
+
 #include "networking/time_sync.h"
 #include "core/config.h"
 #include "time.h"
 
-// ============================================================================
-// NTP TIME SYNCHRONIZATION
-// ============================================================================
+// --------------------------------------------------------------------------------
+// NTP Time Synchronisation
+// --------------------------------------------------------------------------------
 
 // Synchronize system time with NTP servers (non-critical operation)
 void syncTime() {

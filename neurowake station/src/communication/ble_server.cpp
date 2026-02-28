@@ -1,3 +1,11 @@
+/*
+ * Neurowake Station - BLE Server
+ *
+ * GATT peripheral used during first-boot provisioning. Exposes
+ * characteristics for receiving Wi-Fi credentials and a Supabase
+ * session JWT from the mobile app, and for reporting status back.
+ */
+
 #include "communication/ble_server.h"
 #include "core/config.h"
 #include "networking/wifi_manager.h"
@@ -12,9 +20,9 @@ BLECharacteristic* pCredentialsChar = nullptr;
 BLECharacteristic* pSessionChar = nullptr;
 BLECharacteristic* pStatusChar = nullptr;
 
-// ============================================================================
-// BLE CALLBACKS
-// ============================================================================
+// --------------------------------------------------------------------------------
+// BLE Callbacks
+// --------------------------------------------------------------------------------
 
 // Server connection callbacks
 class ServerCallbacks: public BLEServerCallbacks {
@@ -139,9 +147,9 @@ class SessionCallbacks: public BLECharacteristicCallbacks {
   }
 };
 
-// ============================================================================
-// BLE UTILITY FUNCTIONS
-// ============================================================================
+// --------------------------------------------------------------------------------
+// BLE Utility Functions
+// --------------------------------------------------------------------------------
 
 // Send status update to mobile app via BLE
 void sendStatusViaBLE(const char* status, const char* message) {
@@ -167,11 +175,11 @@ void sendStatusViaBLE(const char* status, const char* message) {
 // Send scanned WiFi networks list to mobile app
 void sendWiFiListViaBLE() {
   if (!isBLEConnected || pWiFiListChar == nullptr) {
-    Serial.println("⚠️ Cannot send WiFi list: BLE not connected or characteristic null");
+    Serial.println("[WARN] Cannot send WiFi list: BLE not connected or characteristic null");
     return;
   }
-  
-  Serial.println("\n📡 Preparing WiFi list for BLE transmission...");
+
+  Serial.println("\n[INFO] Preparing WiFi list for BLE transmission...");
   Serial.printf("   Networks found: %d\n", networkCount);
   
   // Build JSON array of available networks
@@ -197,7 +205,7 @@ void sendWiFiListViaBLE() {
     if (testStr.length() > MAX_BLE_PAYLOAD) {
       // Remove the last network we just added
       networks.remove(networks.size() - 1);
-      Serial.printf("   ⚠️ Size limit reached - sending top %d networks (sorted by signal)\n", networksAdded);
+      Serial.printf("   [WARN] Size limit reached - sending top %d networks (sorted by signal)\n", networksAdded);
       break;
     }
     
@@ -216,13 +224,13 @@ void sendWiFiListViaBLE() {
   pWiFiListChar->notify();
   delay(20);
   
-  Serial.println("   ✅ WiFi list sent via BLE");
+  Serial.println("[OK] WiFi list sent via BLE");
   sendStatusViaBLE(STATUS_WIFI_LIST_READY, "WiFi networks available");
 }
 
-// ============================================================================
-// BLE INITIALIZATION
-// ============================================================================
+// --------------------------------------------------------------------------------
+// BLE Initialization
+// --------------------------------------------------------------------------------
 
 // Start BLE advertising to make device discoverable
 void startBLEAdvertising() {

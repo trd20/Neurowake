@@ -10,7 +10,7 @@
  * - wifi_manager.h/cpp: WiFi scanning and connection
  * - supabase_auth.h/cpp: Supabase authentication and API calls
  * - sleep_detector.h/cpp: ECG data processing and sleep stage detection
- * - led_controller.h/cpp: LED state management for visual feedback
+ * - interface_controller.h/cpp: LED, button, display, and audio management
  * - time_sync.h/cpp: NTP time synchronization
  * 
  * Hardware: Seeed Studio XIAO ESP32S3 Plus
@@ -26,10 +26,8 @@
 #include "networking/wifi_manager.h"
 #include "networking/supabase_auth.h"
 #include "processing/sleep_detector.h"
-#include "hardware/led_controller.h"
-#include "hardware/button_controller.h"
-#include "hardware/audio_controller.h"
-#include "hardware/display_controller.h"
+#include "processing/awakening_manager.h"
+#include "hardware/interface_controller.h"
 #include "networking/time_sync.h"
 
 void setup() {
@@ -53,15 +51,10 @@ void setup() {
   initWiFi();
   
   // Print startup banner
-  Serial.println("\n\n");
-  Serial.println("╔═══════════════════════════════════════════╗");
-  Serial.println("║     NEUROWAKE STATION                     ║");
-  Serial.println("║     BLE WiFi Provisioning                 ║");
-  Serial.println("║                                           ║");
-  Serial.println("║     Seeed Studio XIAO ESP32S3 Plus        ║");
-  Serial.println("╚═══════════════════════════════════════════╝");
+  Serial.println("\n--- Neurowake Station | BLE WiFi Provisioning ---");
+  Serial.println("    Seeed Studio XIAO ESP32S3 Plus");
   Serial.println();
-  Serial.println("📱 Protocol:");
+  Serial.println("Provisioning protocol:");
   Serial.println("   1. Connect via BLE from mobile app");
   Serial.println("   2. Device scans WiFi networks");
   Serial.println("   3. Select network and enter password");
@@ -72,7 +65,7 @@ void setup() {
   // Initialize BLE server for provisioning
   initBLE();
   
-  Serial.println("\n⏳ Waiting for mobile app connection...");
+  Serial.println("[INFO] Waiting for mobile app connection...");
   Serial.println("   BLE Device Name: " BLE_DEVICE_NAME);
   Serial.println("   Service UUID: " SERVICE_UUID);
 }
@@ -93,19 +86,15 @@ void loop() {
   // Yield to allow stack to unwind and prevent overflow
   yield();
   
-  // ========================================
-  // TEST: BUTTON 1 DISPLAY MESSAGE
-  // ========================================
+  // Button 1: show on-screen message
   if (button1Pressed) {
-    button1Pressed = false;  // Reset flag
+    button1Pressed = false;
     showButtonMessage(1);
   }
-  
-  // ========================================
-  // TEST: BUTTON 2 ALARM TOGGLE
-  // ========================================
+
+  // Button 2: toggle alarm on/off
   if (button2Pressed) {
-    button2Pressed = false;  // Reset flag
+    button2Pressed = false;
     
     // Toggle alarm state
     if (isAlarmPlaying) {
@@ -115,9 +104,9 @@ void loop() {
     }
   }
   
-  // ========================================
-  // PHASE 1: PROVISIONING (WiFi + Supabase)
-  // ========================================
+  // --------------------------------------------------------------------------------
+  // Phase 1 — Provisioning (WiFi + Supabase)
+  // --------------------------------------------------------------------------------
   
   // Handle data processing separately with heap check
   if (shouldProcessData) {
@@ -158,11 +147,7 @@ void loop() {
     
     // After provisioning complete, transition to beacon communication
     if (currentState == STATE_COMPLETE) {
-      Serial.println("\n\n");
-      Serial.println("╔════════════════════════════════════════╗");
-      Serial.println("║   ✅ PROVISIONING COMPLETE             ║");
-      Serial.println("║   🔄 SWITCHING TO BEACON MODE          ║");
-      Serial.println("╚════════════════════════════════════════╝");
+      Serial.println("\n--- PROVISIONING COMPLETE | SWITCHING TO BEACON MODE ---");
       Serial.println();
       
       // Stop BLE Server (provisioning) to free resources
@@ -210,9 +195,9 @@ void loop() {
     }
   }
   
-  // ========================================
-  // PHASE 2: BEACON COMMUNICATION
-  // ========================================
+  // --------------------------------------------------------------------------------
+  // Phase 2 — Beacon Communication
+  // --------------------------------------------------------------------------------
   
   if (currentState == STATE_COMPLETE || 
       currentState == STATE_SCANNING_BEACON ||
@@ -259,18 +244,17 @@ void loop() {
       case STATE_PROCESSING_DATA:
         if (ecgDataComplete) {
           processECGData();
-        yield();  // Yield after processing
+        }
+        yield();
         break;
-        
+
       case STATE_OPERATIONAL:
-        // Waiting for next data batch
-        // Check if beacon is still connected
+        // Re-scan if the beacon disconnected unexpectedly during operation.
         if (!isBeaconConnected) {
           Serial.println("[WARN] Beacon connection lost in operational state");
           currentState = STATE_SCANNING_BEACON;
         }
-        yield();  // Yield in operational state currentState = STATE_SCANNING_BEACON;
-        }
+        yield();
         break;
         
       default:
@@ -278,9 +262,9 @@ void loop() {
     }
   }
   
-  // ========================================
-  // MONITORING & ERROR RECOVERY
-  // ========================================
+  // --------------------------------------------------------------------------------
+  // Monitoring and Error Recovery
+  // --------------------------------------------------------------------------------
   
   // Monitor WiFi connection
   if (isWiFiConnected && WiFi.status() != WL_CONNECTED) {
