@@ -11,6 +11,7 @@
 #include "processing/sleep_metrics.h"
 #include "processing/sleep_detector.h"
 #include "processing/awakening_manager.h"
+#include "networking/supabase_auth.h"
 #include "core/config.h"
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
@@ -83,6 +84,12 @@ bool fetchCurrentNightData() {
   }
 
   delete client;
+
+  // Fetch the user's age for age-adjusted alarm thresholds.
+  if (success) {
+    fetchUserAge();
+  }
+
   return success;
 }
 
@@ -172,4 +179,68 @@ void updateNightMetrics() {
   }
 
   delete client;
+}
+
+// --------------------------------------------------------------------------------
+// Fetch User Age
+// --------------------------------------------------------------------------------
+
+bool fetchUserAge() {
+  if (!isSupabaseAuthenticated || authenticatedUserId.length() == 0) {
+    Serial.println("[WARN] Cannot fetch user age — not authenticated. Defaulting to 35.");
+    userAge = 35;
+    return false;
+  }
+
+  WiFiClientSecure *client = new WiFiClientSecure;
+  if (!client) {
+    userAge = 35;
+    return false;
+  }
+
+  client->setInsecure();
+
+  HTTPClient https;
+  String url = String(SUPABASE_URL) + "/rest/v1/user_info?user_id=eq." +
+               authenticatedUserId + "&select=age&limit=1";
+
+  bool success = false;
+
+  if (https.begin(*client, url)) {
+    https.addHeader("apikey", SUPABASE_ANON_KEY);
+    https.addHeader("Authorization", String("Bearer ") + supabaseAccessToken);
+
+    int httpCode = https.GET();
+
+    if (httpCode == 200) {
+      String response = https.getString();
+      JsonDocument doc;
+      DeserializationError error = deserializeJson(doc, response);
+
+      if (!error && doc.size() > 0 && doc[0]["age"].is<int>()) {
+        int fetchedAge = doc[0]["age"].as<int>();
+        if (fetchedAge > 0 && fetchedAge < 150) {
+          userAge = (uint8_t)fetchedAge;
+          Serial.printf("[INFO] User age fetched: %u\n", userAge);
+          success = true;
+        } else {
+          Serial.printf("[WARN] Invalid age value %d. Defaulting to 35.\n", fetchedAge);
+          userAge = 35;
+        }
+      } else {
+        Serial.println("[WARN] Age field missing from user_info. Defaulting to 35.");
+        userAge = 35;
+      }
+    } else {
+      Serial.printf("[WARN] Failed to fetch user age [%d]. Defaulting to 35.\n", httpCode);
+      userAge = 35;
+    }
+
+    https.end();
+  } else {
+    userAge = 35;
+  }
+
+  delete client;
+  return success;
 }

@@ -82,4 +82,16 @@ void sendSleepStageToSupabase(SleepStage stage);
  */
 void updateNightMetrics();
 
+/**
+ * Fetch the user's age from the Supabase user_info table.
+ *
+ * Issues a GET request filtered by the authenticated user ID, parses
+ * the age field, and stores it in the global userAge variable
+ * (awakening_manager).  Falls back to 35 on any failure.
+ *
+ * @return  true if the age was fetched successfully; false on error
+ *          (userAge is set to 35 in either case).
+ */
+bool fetchUserAge();
+
 #endif // SLEEP_DATABASE_H

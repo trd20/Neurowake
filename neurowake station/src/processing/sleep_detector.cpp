@@ -53,6 +53,8 @@ void processECGData() {
                   getSleepStageName(lastSleepStage).c_str(),
                   getSleepStageName(detectedStage).c_str());
 
+    stageEntryTime = millis();
+
     sendSleepStageToSupabase(detectedStage);
     trackAwakening(detectedStage, lastSleepStage);
     lastSleepStage = detectedStage;
