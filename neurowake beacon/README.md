@@ -120,20 +120,20 @@ __WFI();   // CPU enters low-power sleep here; wakes on next interrupt
 ```mermaid
 gantt
     title Beacon Power States — Single Epoch (~33.5 s)
-    dateFormat  s
+    dateFormat  X
     axisFormat  %Ss
     section Sensor
-        AD8232 active (EOG sampling)  : active,  0, 30s
-        AD8232 off                    : done,    30s, 33s
-        AD8232 off (sleep)            : done,    33s, 35s
+        AD8232 active (EOG sampling)  : active, 0, 30
+        AD8232 off                    : done,   30, 32
+        AD8232 off (sleep)            : done,   32, 34
     section BLE Radio
-        Radio idle                    : done,    0, 30s
-        Transmitting (peak current)   : crit,    30s, 33s
-        Radio idle                    : done,    33s, 35s
+        Radio idle                    : done,   0, 30
+        Transmitting (peak current)   : crit,   30, 32
+        Radio idle                    : done,   32, 34
     section CPU
-        Active (ADC sampling loop)    : active,  0, 30s
-        Active (BLE TX)               : active,  30s, 33s
-        WFI sleep (< 5 uA)            : done,    33s, 35s
+        Active (ADC sampling loop)    : active, 0, 30
+        Active (BLE TX)               : active, 30, 32
+        WFI sleep (< 5 uA)            : done,   32, 34
 ```
 
 ---
