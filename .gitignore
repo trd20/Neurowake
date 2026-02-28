@@ -1,4 +1,5 @@
 # Ignore specific files
+CLAUDE.md
 Model/data/add_labels_to_data.py
 Model/scripts/convert_model_to_h.py
 Model/collection/ble_data_logger.py
