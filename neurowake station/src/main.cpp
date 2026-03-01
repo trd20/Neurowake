@@ -1,288 +1,208 @@
 /*
  * Neurowake Station - Main Application
- * 
- * This is the main orchestration file that coordinates all modules.
- * Individual functionalities are now organized in separate files:
- * 
- * - config.h/cpp: Configuration constants and global state
- * - ble_server.h/cpp: BLE server for provisioning (WiFi + Supabase)
- * - ble_client.h/cpp: BLE client for connecting to Neurowake Beacon
- * - wifi_manager.h/cpp: WiFi scanning and connection
- * - supabase_auth.h/cpp: Supabase authentication and API calls
- * - sleep_detector.h/cpp: ECG data processing and sleep stage detection
- * - interface_controller.h/cpp: LED, button, display, and audio management
- * - time_sync.h/cpp: NTP time synchronization
- * 
+ *
+ * Orchestrates all modules across two sequential phases:
+ *
+ *   Phase 1 — Provisioning (WiFi + Supabase)
+ *     On every boot the station exposes a BLE GATT server for the mobile
+ *     app to supply WiFi credentials and a Supabase session.
+ *
+ *   Phase 2 — Beacon Communication
+ *     Once provisioned, the station switches the BLE stack from server
+ *     (GATT peripheral) to client (GATT central), connects to the
+ *     Neurowake Beacon, and begins real-time sleep stage classification.
+ *
  * Hardware: Seeed Studio XIAO ESP32S3 Plus
  */
 
 #include <Arduino.h>
 #include <WiFi.h>
 
-// Include all module headers
 #include "core/config.h"
 #include "communication/ble_server.h"
 #include "communication/ble_client.h"
 #include "networking/wifi_manager.h"
 #include "networking/supabase_auth.h"
+#include "networking/time_sync.h"
 #include "processing/sleep_detector.h"
 #include "processing/awakening_manager.h"
+#include "processing/sleep_database.h"
 #include "hardware/interface_controller.h"
-#include "networking/time_sync.h"
 
-void setup() {
-  // Initialize serial communication
-  Serial.begin(115200);
-  delay(2000);  // Wait for serial monitor to connect
-  
-  // Initialize LED
-  initLED();
-  
-  // Initialize Buttons
-  initButtons();
-  
-  // Initialize Display
-  initDisplay();
-  
-  // Initialize Audio
-  initAudio();
-  
-  // Initialize WiFi (before BLE to ensure proper radio initialization)
-  initWiFi();
-  
-  // Print startup banner
-  Serial.println("\n--- Neurowake Station | BLE WiFi Provisioning ---");
-  Serial.println("    Seeed Studio XIAO ESP32S3 Plus");
-  Serial.println();
-  Serial.println("Provisioning protocol:");
-  Serial.println("   1. Connect via BLE from mobile app");
-  Serial.println("   2. Device scans WiFi networks");
-  Serial.println("   3. Select network and enter password");
-  Serial.println("   4. Send Supabase session for auth");
-  Serial.println("   5. Device confirms successful connection");
-  Serial.println();
-  
-  // Initialize BLE server for provisioning
-  initBLE();
-  
-  Serial.println("[INFO] Waiting for mobile app connection...");
-  Serial.println("   BLE Device Name: " BLE_DEVICE_NAME);
-  Serial.println("   Service UUID: " SERVICE_UUID);
+// --------------------------------------------------------------------------------
+// Post-Provisioning Transition
+// --------------------------------------------------------------------------------
+
+// Tear down BLE server, re-init for client mode, and enter beacon scanning.
+static void transitionToBeaconMode() {
+  Serial.println("\n--- PROVISIONING COMPLETE | SWITCHING TO BEACON MODE ---\n");
+
+  // Sync system clock before entering operational mode
+  syncTime();
+
+  // Tear down the provisioning GATT server cleanly, then restart the BLE
+  // stack in central (client) mode.
+  //
+  // IMPORTANT: use deinit(false) — release_memory=false.
+  // deinit(true) calls esp_bt_controller_mem_release(), which permanently
+  // hands the BT controller memory pool back to the system heap.  That
+  // allocation is one-way: subsequent init() calls will start the controller
+  // without the memory it needs for GAP, causing every
+  // esp_ble_gap_set_scan_params call to return ESP_ERR_INVALID_STATE (259).
+  if (pServer != nullptr || BLEDevice::getInitialized()) {
+    Serial.println("[BLE] Stopping provisioning server...");
+    if (BLEDevice::getInitialized()) {
+      BLEDevice::getAdvertising()->stop();
+      delay(200);
+    }
+    if (pService != nullptr) {
+      pService->stop();
+      delay(100);
+    }
+    BLEDevice::deinit(false);  // release_memory=false: keep BT memory pool intact
+    delay(500);
+  }
+
+  pServer  = nullptr;
+  pService = nullptr;
+
+  BLEDevice::init(BLE_DEVICE_NAME);
+
+  // Match the Beacon's requestMtuExchange(247) exactly so no second MTU
+  // exchange is attempted after the link is up (which Bluefruit rejects).
+  BLEDevice::setMTU(247);
+
+  // Allow the BT controller and WiFi/BT coexistence to fully settle before
+  // the first GAP scan window is opened.
+  delay(2000);
+  Serial.println("[BLE] Stack reinitialised for client mode");
+  Serial.printf("[MEM] Free heap: %d bytes\n", ESP.getFreeHeap());
+
+  showProvisioningStatus("Connecting...", "Seeking Beacon");
+  currentState = STATE_SCANNING_BEACON;
 }
 
+// --------------------------------------------------------------------------------
+// Setup
+// --------------------------------------------------------------------------------
+
+void setup() {
+  Serial.begin(115200);
+  delay(2000);
+
+  // Hardware peripherals
+  initLED();
+  initButtons();
+  initDisplay();
+  initAudio();
+
+  // WiFi driver (STA mode, no connection yet)
+  initWiFi();
+
+  Serial.println("");
+  Serial.println("--- Neurowake Station ---");
+  Serial.println("    Seeed Studio XIAO ESP32S3\n");
+
+  // Every boot starts with BLE provisioning — no NVS fast-path.
+  Serial.println("Provisioning protocol:");
+  Serial.println("   1. Connect via BLE from mobile app");
+  Serial.println("   2. Scan WiFi networks");
+  Serial.println("   3. Select network and enter password");
+  Serial.println("   4. Send Supabase session for auth");
+  Serial.println("   5. Device confirms successful connection\n");
+
+  initBLE();
+  showProvisioningStatus("BLE Ready", "Connect in App");
+  Serial.printf("[INFO] Waiting for app — BLE name: %s\n", BLE_DEVICE_NAME);
+}
+
+// --------------------------------------------------------------------------------
+// Loop
+// --------------------------------------------------------------------------------
+
 void loop() {
-  // Update LED based on current state
+  // --- Hardware updates (non-blocking) ---
   updateLEDState();
-  
-  // Check for button presses
   checkButtons();
-  
-  // Update display (non-blocking)
   updateDisplayLoop();
-  
-  // Update audio (non-blocking)
   updateAudioLoop();
-  
-  // Yield to allow stack to unwind and prevent overflow
   yield();
-  
-  // Button 1: show on-screen message
+
+  // --- BLE notification dispatch ---
+  processPendingNotifications();
+
+  // --- WiFi async operations (scan + connect polling) ---
+  wifiLoop();
+
+  // --- Button handlers ---
   if (button1Pressed) {
     button1Pressed = false;
     showButtonMessage(1);
   }
 
-  // Button 2: toggle alarm on/off
   if (button2Pressed) {
     button2Pressed = false;
-    
-    // Toggle alarm state
-    if (isAlarmPlaying) {
-      stopAlarm();
-    } else {
-      playAlarm();
-    }
+    if (isAlarmPlaying) { stopAlarm(); } else { playAlarm(); }
   }
-  
-  // --------------------------------------------------------------------------------
-  // Phase 1 — Provisioning (WiFi + Supabase)
-  // --------------------------------------------------------------------------------
-  
-  // Handle data processing separately with heap check
-  if (shouldProcessData) {
-    shouldProcessData = false;
-    
-    // Check available heap before processing
+
+  // --- Epoch processing (beacon mode) ---
+  if (epochReady) {
+    epochReady = false;
     uint32_t freeHeap = ESP.getFreeHeap();
-    if (freeHeap < 50000) {  // Require at least 50KB free heap
-      Serial.printf("[WARN] Low heap (%d bytes), skipping processing\n", freeHeap);
-      ecgDataComplete = false;
+    if (freeHeap < 50000) {
+      Serial.printf("[WARN] Low heap (%d bytes) — skipping epoch\n", freeHeap);
       ecgBufferIndex = 0;
-      currentState = STATE_OPERATIONAL;
     } else {
-      Serial.println("[INFO] Processing data with safety delay...");
-      delay(500);  // Safety delay before heavy processing
-      yield();
       processECGData();
     }
   }
-  
-  // Handle async provisioning operations (one at a time to avoid stack issues)
+
+  // -----------------------------------------------------------------------
+  // Phase 1 — Provisioning triggers (set by BLE callbacks, handled here)
+  // -----------------------------------------------------------------------
   if (shouldScanWiFi) {
     shouldScanWiFi = false;
-    scanNetworks();
+    requestWiFiScan();
   }
-  else if (shouldConnectWiFi) {
+
+  if (shouldConnectWiFi) {
     shouldConnectWiFi = false;
-    connectToWiFi();
+    requestWiFiConnect();
   }
-  else if (shouldAuthenticate) {
+
+  if (shouldAuthenticate) {
     shouldAuthenticate = false;
     authenticateWithSession();
   }
-  else if (shouldTestDatabase) {
-    shouldTestDatabase = false;
-    delay(200);  // Extra delay before database test
-    testDatabaseConnection();
-    
-    // After provisioning complete, transition to beacon communication
-    if (currentState == STATE_COMPLETE) {
-      Serial.println("\n--- PROVISIONING COMPLETE | SWITCHING TO BEACON MODE ---");
-      Serial.println();
-      
-      // Stop BLE Server (provisioning) to free resources
-      if (pServer != nullptr) {
-        Serial.println("[BLE] Stopping BLE server...");
-        
-        // Properly stop advertising and disconnect clients
-        BLEDevice::getAdvertising()->stop();
-        delay(200);
-        
-        // Stop server services
-        if (pService != nullptr) {
-          pService->stop();
-          delay(200);
-        }
-        
-        // Deinit and reinit BLE stack
-        Serial.println("[BLE] Reinitializing BLE stack...");
-        BLEDevice::deinit(false);  // Deinit but keep BLE stack
-        delay(1500);  // Extended delay for complete cleanup
-        
-        BLEDevice::init(BLE_DEVICE_NAME);  // Reinit for client mode
-        BLEDevice::setMTU(517);  // Set MTU for client mode
-        delay(1000);  // Extended delay for init to complete
-        
-        Serial.println("[OK] BLE reinitialized for client mode");
-        Serial.printf("[INFO] Free heap: %d bytes\n", ESP.getFreeHeap());
-        Serial.printf("[INFO] Min free heap: %d bytes\n", ESP.getMinFreeHeap());
-      }
-      
-      // Set awakening window to active for testing
-      awakeningWindow.isActive = true;
-      Serial.println("\n[INFO] Awakening Window Configuration:");
-      Serial.printf("       Start: %02d:%02d\n", 
-                    awakeningWindow.startHour, awakeningWindow.startMinute);
-      Serial.printf("       End: %02d:%02d\n", 
-                    awakeningWindow.endHour, awakeningWindow.endMinute);
-      Serial.printf("       Status: %s\n", 
-                    awakeningWindow.isActive ? "ACTIVE" : "INACTIVE");
-      
-      // Start beacon communication after cleanup
-      Serial.println("[INFO] Waiting for BLE stack to stabilize...");
-      delay(3000);  // Extended delay for complete BLE stack stabilization
-      currentState = STATE_SCANNING_BEACON;
-    }
-  }
-  
-  // --------------------------------------------------------------------------------
-  // Phase 2 — Beacon Communication
-  // --------------------------------------------------------------------------------
-  
-  if (currentState == STATE_COMPLETE || 
-      currentState == STATE_SCANNING_BEACON ||
-      currentState == STATE_CONNECTING_BEACON ||
-      currentState == STATE_RECEIVING_DATA ||
-      currentState == STATE_PROCESSING_DATA ||
-      currentState == STATE_OPERATIONAL) {
-    
-    // Yield before processing beacon states to prevent stack buildup
-    yield();
-    
-    // State machine for beacon communication
-    switch (currentState) {
-      case STATE_SCANNING_BEACON:
-        if (!isBeaconScanning && !isBeaconConnected) {
-          startBeaconScan();
-        }
-        yield();  // Yield after scan
-        break;
-        
-      case STATE_CONNECTING_BEACON:
-        // Connection in progress (handled in BLE callbacks)
-        yield();  // Yield during connection
-        break;
-        
-      case STATE_RECEIVING_DATA:
-        // Data is being received via notifications (callback)
-        // Check for timeout
-        if (ecgBufferIndex > 0 && (millis() - dataReceptionStart > 60000)) {
-          Serial.println("\n[WARN] Data reception timeout!");
-          Serial.println("[BLE] Reconnecting to beacon...");
-          if (pBeaconClient && pBeaconClient->isConnected()) {
-            pBeaconClient->disconnect();
-          }
-          ecgBufferIndex = 0;
-          ecgDataComplete = false;
-          delay(1000);  // Delay before retry
-          currentState = STATE_SCANNING_BEACON;
-        }
-        // Yield during data reception to prevent stack buildup
-        yield();
-        break;
-        
-      case STATE_PROCESSING_DATA:
-        if (ecgDataComplete) {
-          processECGData();
-        }
-        yield();
-        break;
 
-      case STATE_OPERATIONAL:
-        // Re-scan if the beacon disconnected unexpectedly during operation.
-        if (!isBeaconConnected) {
-          Serial.println("[WARN] Beacon connection lost in operational state");
-          currentState = STATE_SCANNING_BEACON;
-        }
-        yield();
-        break;
-        
-      default:
-        break;
+  if (shouldTestDatabase) {
+    shouldTestDatabase = false;
+    delay(200);
+    testDatabaseConnection();
+
+    if (currentState == STATE_COMPLETE) {
+      transitionToBeaconMode();
     }
   }
-  
-  // --------------------------------------------------------------------------------
-  // Monitoring and Error Recovery
-  // --------------------------------------------------------------------------------
-  
-  // Monitor WiFi connection
-  if (isWiFiConnected && WiFi.status() != WL_CONNECTED) {
-    Serial.println("[WARN] WiFi connection lost!");
-    isWiFiConnected = false;
-    isSupabaseAuthenticated = false;
-    
-    if (isBLEConnected) {
-      sendStatusViaBLE(STATUS_ERROR, "WiFi connection lost");
-      currentState = STATE_WAITING_CREDENTIALS;
-    }
-    
-    // Disconnect beacon if connected
-    if (isBeaconConnected && pBeaconClient) {
-      pBeaconClient->disconnect();
+
+  // -----------------------------------------------------------------------
+  // Phase 2 — Beacon communication
+  // -----------------------------------------------------------------------
+  if (currentState == STATE_SCANNING_BEACON ||
+      currentState == STATE_OPERATIONAL     ||
+      currentState == STATE_PROCESSING_DATA) {
+
+    if (!isBeaconConnected) {
+      currentState = STATE_SCANNING_BEACON;
+      showProvisioningStatus("Connecting...", "Seeking Beacon");
+      if (!connectToBeacon()) {
+        showProvisioningStatus("Not found", "Retrying in 5s");
+        delay(5000);
+      }
+      return;
     }
   }
-  
-  // Small delay to prevent tight loop
+
+  // Small delay to prevent a tight loop from starving other FreeRTOS tasks
   delay(10);
 }

@@ -13,6 +13,7 @@
 #include "processing/awakening_manager.h"
 #include "processing/sleep_database.h"
 #include "communication/ble_client.h"
+#include "hardware/interface_controller.h"
 #include "core/config.h"
 
 // --------------------------------------------------------------------------------
@@ -83,22 +84,25 @@ void processECGData() {
   bool shouldWakeUser = shouldTriggerAlarm(currentSleepStage, deepSleepSeconds);
   uint32_t BeaconSleepDuration = getBeaconSleepDuration();
 
-  if (shouldWakeUser) {
-    Serial.println("[INFO] Optimal wake condition met - triggering alarm");
-  }
-
-  // --- Smart alarm trigger ---
+  // If the smart alarm engine says now is the optimal wake moment, fire
+  // the physical alarm, persist final metrics, and send the beacon to
+  // extended sleep — the session is over after this.
   if (shouldWakeUser) {
     Serial.println("\n[ALARM] Activating smart alarm");
     updateNightMetrics();
+    playAlarm();
     BeaconSleepDuration = 86400;  // Put beacon to extended sleep after wake
   }
 
   currentState = STATE_SENDING_COMMAND;
-  sendSleepCommand(BeaconSleepDuration);
+  sendBeaconSleepCommand(BeaconSleepDuration);
 
   // Reset the shared buffer for the next epoch.
-  ecgBufferIndex  = 0;
-  ecgDataComplete = false;
-  currentState    = STATE_OPERATIONAL;
+  ecgBufferIndex = 0;
+  currentState   = STATE_OPERATIONAL;
+
+  // Refresh the OLED with the latest classification result so the user
+  // can read the current stage and session metrics at a glance.
+  showSleepStatus(getSleepStageName(currentSleepStage).c_str(),
+                  sleepEfficiency, totalDuration, totalCyclesProcessed);
 }

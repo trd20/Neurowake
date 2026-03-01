@@ -14,17 +14,26 @@
 // NTP Time Synchronisation
 // --------------------------------------------------------------------------------
 
-// Synchronize system time with NTP servers (non-critical operation)
 void syncTime() {
-  // Configure timezone and NTP servers
+  Serial.println("[TIME] Synchronising with NTP...");
+
   configTzTime(TIMEZONE, NTP_SERVER, "time.nist.gov", "time.google.com");
-  
-  // Wait for time sync with 10 second timeout
+
   int retry = 0;
-  const int maxRetry = 10;
-  
+  const int maxRetry = 15;
+
   while (time(nullptr) < 1000000000 && retry < maxRetry) {
     delay(1000);
     retry++;
+  }
+
+  if (time(nullptr) >= 1000000000) {
+    struct tm timeinfo;
+    getLocalTime(&timeinfo);
+    char buf[64];
+    strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S %Z", &timeinfo);
+    Serial.printf("[TIME] Synced — %s\n", buf);
+  } else {
+    Serial.println("[TIME] Sync failed — alarm timing may be inaccurate");
   }
 }

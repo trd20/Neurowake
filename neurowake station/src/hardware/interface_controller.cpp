@@ -200,15 +200,97 @@ void updateDisplayLoop() {
     if (now - messageStartMillis >= MESSAGE_TIMEOUT) {
       messageActive = false;
 
-      display.clearDisplay();
-      display.setTextSize(2);
-      display.setCursor(20, 55);
-      display.println("OLED OK");
-      display.display();
-
-      Serial.println("[DISPLAY] Reverted to default screen");
+      // During beacon/operational states, showSleepStatus() drives the
+      // display from processECGData() — do not overwrite it with the
+      // provisioning splash.  Only revert to the idle screen while still
+      // in the provisioning phase.
+      if (currentState < STATE_SCANNING_BEACON) {
+        display.clearDisplay();
+        display.setTextColor(SH110X_WHITE);
+        display.setTextSize(1);
+        display.setCursor(25, 2);
+        display.println("NEUROWAKE");
+        display.drawLine(0, 12, 127, 12, SH110X_WHITE);
+        display.setCursor(10, 50);
+        display.println("Waiting...");
+        display.display();
+      }
     }
   }
+}
+
+void showSleepStatus(const char* stageName, float efficiency,
+                     uint32_t durationSec, uint32_t epochCount) {
+  if (!displayReady) return;
+
+  uint32_t hours = durationSec / 3600;
+  uint32_t mins  = (durationSec % 3600) / 60;
+
+  display.clearDisplay();
+  display.setTextColor(SH110X_WHITE);
+
+  // Title bar
+  display.setTextSize(1);
+  display.setCursor(25, 2);
+  display.println("NEUROWAKE");
+  display.drawLine(0, 12, 127, 12, SH110X_WHITE);
+
+  // Stage name — centred, prominent
+  display.setTextSize(2);
+  size_t nameLen = strlen(stageName);
+  int16_t stageX = (nameLen <= 10)
+                   ? (int16_t)((128 - (int16_t)nameLen * 12) / 2)
+                   : 0;
+  display.setCursor(stageX, 16);
+  display.println(stageName);
+
+  display.drawLine(0, 50, 127, 50, SH110X_WHITE);
+
+  // Metrics at textSize(1)
+  char effLine[22];
+  char durLine[22];
+  char epLine[22];
+  snprintf(effLine, sizeof(effLine), "Efficiency: %.0f%%", efficiency);
+  snprintf(durLine, sizeof(durLine), "Duration: %02lu:%02lu", hours, mins);
+  snprintf(epLine,  sizeof(epLine),  "Epochs:   %lu",
+           (unsigned long)epochCount);
+
+  display.setTextSize(1);
+  display.setCursor(4, 56);
+  display.println(effLine);
+  display.setCursor(4, 70);
+  display.println(durLine);
+  display.setCursor(4, 84);
+  display.println(epLine);
+
+  display.display();
+}
+
+void showProvisioningStatus(const char* statusLine, const char* detailLine) {
+  if (!displayReady) return;
+
+  display.clearDisplay();
+  display.setTextColor(SH110X_WHITE);
+
+  // Title bar
+  display.setTextSize(1);
+  display.setCursor(25, 2);
+  display.println("NEUROWAKE");
+  display.drawLine(0, 12, 127, 12, SH110X_WHITE);
+
+  // Primary status at textSize(2)
+  display.setTextSize(2);
+  display.setCursor(4, 22);
+  display.println(statusLine);
+
+  // Optional detail line at textSize(1)
+  if (detailLine && *detailLine) {
+    display.setTextSize(1);
+    display.setCursor(4, 58);
+    display.println(detailLine);
+  }
+
+  display.display();
 }
 
 void showButtonMessage(int buttonNumber) {

@@ -24,7 +24,7 @@ SleepStage classifySleepStage(const uint16_t* sampleBuffer, uint16_t sampleCount
     ecgDataDouble[i] = (double)sampleBuffer[i];
   }
 
-  double features[32];
+  double features[31];
   extractFeatures(ecgDataDouble, sampleCount, features);
 
   // Free the large buffer immediately after use.
@@ -32,8 +32,8 @@ SleepStage classifySleepStage(const uint16_t* sampleBuffer, uint16_t sampleCount
   ecgDataDouble = nullptr;
 
   // Convert features to float for the XGBoost model.
-  float featuresFloat[32];
-  for (uint8_t i = 0; i < 32; i++) {
+  float featuresFloat[31];
+  for (uint8_t i = 0; i < 31; i++) {
     featuresFloat[i] = (float)features[i];
   }
 

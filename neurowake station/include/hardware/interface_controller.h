@@ -54,6 +54,23 @@ void updateDisplayLoop();
 // Briefly display a button-pressed notification for the given button number.
 void showButtonMessage(int buttonNumber);
 
+// Update the OLED with the current sleep-stage classification and session
+// metrics.  Called once per processed epoch (every ~30 s) by sleep_detector.
+// Parameters:
+//   stageName   — human-readable stage string from getSleepStageName()
+//   efficiency  — sleep efficiency 0–100 %
+//   durationSec — total accumulated sleep-session duration in seconds
+//   epochCount  — number of 30-second epochs classified so far
+void showSleepStatus(const char* stageName, float efficiency,
+                     uint32_t durationSec, uint32_t epochCount);
+
+// Display a two-line provisioning progress message.  Used at each major
+// provisioning step so the OLED gives the user real-time feedback without
+// requiring a serial console.
+//   statusLine — short action label shown at textSize(2), e.g. "WiFi OK"
+//   detailLine — supporting detail at textSize(1), may be nullptr or ""
+void showProvisioningStatus(const char* statusLine, const char* detailLine);
+
 // --------------------------------------------------------------------------------
 // Audio subsystem
 // I2S alarm driver using the MAX98357A amplifier and ESP8266Audio RTTTL generator.

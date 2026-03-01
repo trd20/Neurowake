@@ -1,7 +1,9 @@
 /*
  * Neurowake Station - Supabase Authentication
- * 
- * Handles Supabase session validation, token refresh, and database operations
+ *
+ * JWT session management with automatic token refresh.
+ * Call ensureValidToken() before every HTTPS request to
+ * guarantee a fresh access token.
  */
 
 #ifndef SUPABASE_AUTH_H
@@ -9,13 +11,24 @@
 
 #include <Arduino.h>
 
-// Authenticate using session from mobile app
+// --------------------------------------------------------------------------------
+// Authentication
+// --------------------------------------------------------------------------------
+
+// Validate the current access token against the Supabase /auth/v1/user
+// endpoint and cache the authenticated user ID.
 void authenticateWithSession();
 
-// Refresh the access token
+// Refresh the access token using the stored refresh token.
+// Returns true if a new access token was obtained.
 bool refreshAccessToken();
 
-// Test database connection
+// Guarantee a valid access token before an HTTPS call. Attempts a
+// token refresh if the current token has expired (HTTP 401).  Returns
+// true when a valid token is available.
+bool ensureValidToken();
+
+// Quick connectivity check after initial authentication.
 void testDatabaseConnection();
 
 #endif // SUPABASE_AUTH_H

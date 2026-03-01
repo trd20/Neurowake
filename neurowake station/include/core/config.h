@@ -121,7 +121,6 @@ extern bool isWiFiConnected;
 extern bool isBLEConnected;
 extern bool isSupabaseAuthenticated;
 extern bool isBeaconConnected;
-extern bool isBeaconScanning;
 
 // --------------------------------------------------------------------------------
 // Async Operation Flags
@@ -130,7 +129,6 @@ extern bool shouldScanWiFi;
 extern bool shouldConnectWiFi;
 extern bool shouldAuthenticate;
 extern bool shouldTestDatabase;
-extern bool shouldProcessData;  // Deferred data processing flag
 extern bool wifiCredentialsReceived;
 extern bool sessionReceived;
 
@@ -152,5 +150,24 @@ extern bool isAlarmPlaying;
 // --------------------------------------------------------------------------------
 extern bool messageActive;
 extern unsigned long messageStartMillis;
+
+// --------------------------------------------------------------------------------
+// BLE Debug Configuration
+// --------------------------------------------------------------------------------
+// Set to 1 for verbose BLE provisioning debug output.
+// Set to 0 (or remove entirely) once the provisioning flow is stable.
+#define NEUROWAKE_BLE_DEBUG 1
+
+// --------------------------------------------------------------------------------
+// Deferred BLE Notification Queue
+// --------------------------------------------------------------------------------
+// BLE callbacks execute on the BTC_TASK stack (~3 KB on ESP32-S3).
+// Calling notify() inside a callback adds BLE processing frames on top
+// of the callback handler frames, risking stack overflow.  These globals
+// allow callbacks to *queue* a status notification that the main loop
+// dispatches from a safe stack context.
+extern bool pendingStatusNotification;
+extern char pendingStatusCode[32];
+extern char pendingStatusMessage[128];
 
 #endif // CONFIG_H

@@ -1,262 +1,253 @@
 /*
  * Neurowake Station - BLE Client
  *
- * Manages the BLE central connection to the Neurowake Beacon:
- * scanning, connecting, receiving 30-second EOG epochs via GATT
- * notifications, and issuing power-management commands.
+ * Manages the BLE central link to the Neurowake Beacon.
+ *
+ * Architecture:
+ *   connectToBeacon()       — one sequential blocking function: scan, connect,
+ *                             wait for nRF52840 param negotiation, GATT discovery,
+ *                             notification subscription.  Call from loop() only.
+ *   beaconNotifyCallback()  — accumulates uint16_t samples into ecgDataBuffer;
+ *                             sets epochReady when 1500 samples have arrived.
+ *   BeaconCallbacks         — onDisconnect only; clears isBeaconConnected so the
+ *                             main loop retries connectToBeacon() automatically.
+ *
+ * Required ESP32 / nRF52840 workarounds (do not remove):
+ *   1. esp_ble_gap_clear_whitelist()      — prevents the nRF52840 SoftDevice from
+ *      sending a Service Changed INDICATION to a "known" peer.  Bluedroid contains
+ *      a long-standing bug where it tries to acknowledge that indication with a
+ *      WRITE_NO_RSP (type 02) instead of ATT_HANDLE_VALUE_CONFIRMATION (opcode
+ *      0x1E).  The write is rejected ("GATT_Write Illegal param: type 02"), the
+ *      Beacon never receives a confirmation, and the link is dropped.  Clearing
+ *      the whitelist makes the Station appear as an unknown peer, so SoftDevice
+ *      never sends the indication.
+ *
+ *   2. esp_ble_gattc_cache_refresh()     — flushes Bluedroid's cached attribute
+ *      handle table before getService().  Prevents stale handles from a prior
+ *      connection from producing wrong-handle ATT requests on reconnection.
+ *
+ *   3. Manual CCCD write via esp-idf API — arduino-esp32's automatic CCCD write
+ *      (registerForNotify with true) uses descriptor handles from
+ *      retrieveDescriptors(), which often fails on Bluefruit peripherals.  We
+ *      pass false to skip the auto-write and write the CCCD manually, using the
+ *      documented Bluefruit convention that the CCCD handle is always
+ *      (characteristic value handle + 1).
  */
 
 #include "communication/ble_client.h"
 #include "core/config.h"
-#include "processing/sleep_detector.h"
+#include <BLEDevice.h>
+#include <BLEClient.h>
+#include <BLEScan.h>
+#include <BLERemoteCharacteristic.h>
+#include <esp_gap_ble_api.h>
+#include <esp_gattc_api.h>
 
-// BLE Client objects for Beacon connection
-BLEClient* pBeaconClient = nullptr;
-BLERemoteService* pBeaconService = nullptr;
-BLERemoteCharacteristic* pBeaconDataChar = nullptr;
-BLERemoteCharacteristic* pBeaconCommandChar = nullptr;
-BLEAddress* pBeaconAddress = nullptr;
-esp_ble_addr_type_t beaconAddrType = BLE_ADDR_TYPE_PUBLIC;
-bool hasBeaconAddress = false;
+// ── UUIDs — must match Beacon firmware ────────────────────────────────────────
+#define BEACON_NAME         "Neurowake Beacon"
+#define BEACON_SERVICE_UUID "4fafc201-1fb5-459e-8fcc-c5c9c331914b"
+#define BEACON_DATA_UUID    "beb5483e-36e1-4688-b7f5-ea07361b26a8"
+#define BEACON_CMD_UUID     "d8f3c8a1-1fb5-459e-8fcc-c5c9c331914b"
 
-// ECG data reception buffer
-uint16_t ecgDataBuffer[ECG_BUFFER_SIZE];
+// ── Public globals ─────────────────────────────────────────────────────────────
+uint16_t          ecgDataBuffer[ECG_BUFFER_SIZE] = {};
 volatile uint16_t ecgBufferIndex = 0;
-volatile bool ecgDataComplete = false;
-uint32_t dataReceptionStart = 0;
-uint16_t packetsReceived = 0;
+volatile bool     epochReady     = false;
 
-// --------------------------------------------------------------------------------
-// BLE Client Callbacks
-// --------------------------------------------------------------------------------
+// ── Private handles ────────────────────────────────────────────────────────────
+static BLEClient*               s_client   = nullptr;
+static BLERemoteCharacteristic* s_dataChar = nullptr;
+static BLERemoteCharacteristic* s_cmdChar  = nullptr;
+static BLEAddress*              s_address  = nullptr;
+static esp_ble_addr_type_t      s_addrType = BLE_ADDR_TYPE_PUBLIC;
 
-// Beacon client connection callbacks
-class BeaconClientCallbacks : public BLEClientCallbacks {
-  void onConnect(BLEClient* pclient) {
-    Serial.println("[BLE] Beacon connected - configuring connection parameters...");
-    
-    // Request fast connection parameters for high-throughput data transfer
-    esp_ble_conn_update_params_t conn_params;
-    memcpy(conn_params.bda, pclient->getPeerAddress().getNative(), 6);
-    conn_params.min_int = 6;    // 7.5ms interval
-    conn_params.max_int = 6;    // 7.5ms interval
-    conn_params.latency = 0;    // No latency
-    conn_params.timeout = 400;  // 4000ms timeout
-    
-    esp_err_t result = esp_ble_gap_update_conn_params(&conn_params);
-    if (result != ESP_OK) {
-      Serial.printf("[WARN] Connection parameter update failed: %d\n", result);
-    }
-    
-    delay(100);  // Allow connection parameters to take effect
-    isBeaconConnected = true;
-    currentState = STATE_DISCOVERING_SERVICES;
-    Serial.println("[OK] Connection parameters configured");
+// ── Notification callback ──────────────────────────────────────────────────────
+// Runs on BTC_TASK — keep it minimal: no Serial output for the hot path,
+// no allocations, no blocking calls.
+static void beaconNotifyCallback(BLERemoteCharacteristic* /*pChar*/,
+                                  uint8_t* pData, size_t length, bool /*isNotify*/) {
+  if (!pData || length == 0 || epochReady) return;
+
+  uint16_t count = length / sizeof(uint16_t);
+
+  if (ecgBufferIndex == 0) {
+    Serial.printf("[DATA] Epoch started (%d bytes/packet)\n", (int)length);
   }
 
-  void onDisconnect(BLEClient* pclient) {
+  for (uint16_t i = 0; i < count && ecgBufferIndex < ECG_BUFFER_SIZE; i++) {
+    ecgDataBuffer[ecgBufferIndex++] = reinterpret_cast<uint16_t*>(pData)[i];
+  }
+
+  if (ecgBufferIndex >= ECG_BUFFER_SIZE) {
+    Serial.printf("[DATA] Epoch complete — %d samples received\n", (int)ecgBufferIndex);
+    epochReady = true;
+  }
+}
+
+// ── Disconnect callback ────────────────────────────────────────────────────────
+class BeaconCallbacks : public BLEClientCallbacks {
+  void onConnect(BLEClient*) override {}
+
+  void onDisconnect(BLEClient*) override {
     Serial.println("[BLE] Beacon disconnected");
     isBeaconConnected = false;
-    ecgBufferIndex = 0;
-    ecgDataComplete = false;
-    delay(5000);  // Wait before reconnection attempt
-    Serial.println("[BLE] Attempting to reconnect...");
-    currentState = STATE_SCANNING_BEACON;
+    epochReady        = false;
+    ecgBufferIndex    = 0;
   }
 };
 
-// --------------------------------------------------------------------------------
-// Data Reception
-// --------------------------------------------------------------------------------
+// ── Scan for the beacon ────────────────────────────────────────────────────────
+static bool scanForBeacon() {
+  Serial.println("[SCAN] Scanning for Neurowake Beacon (10 s)...");
 
-// Notification callback - receives ECG data packets from Beacon
-void beaconDataNotifyCallback(BLERemoteCharacteristic* pBLERemoteCharacteristic, uint8_t* pData, size_t length, bool isNotify) {
-  // Validate inputs to prevent crashes
-  if (pData == nullptr || length == 0 || length > 512) {
-    return;
-  }
-  
-  uint16_t samplesInPacket = length / sizeof(uint16_t);
-  
-  // Start timing on first packet
-  if (ecgBufferIndex == 0) {
-    dataReceptionStart = millis();
-    packetsReceived = 0;
-  }
-  
-  packetsReceived++;
-  
-  // Copy samples to buffer with overflow protection
-  for (uint16_t i = 0; i < samplesInPacket && ecgBufferIndex < ECG_BUFFER_SIZE; i++) {
-    ecgDataBuffer[ecgBufferIndex++] = ((uint16_t*)pData)[i];
-  }
-  
-  // Check if reception is complete
-  if (ecgBufferIndex >= ECG_BUFFER_SIZE) {
-    ecgDataComplete = true;
-    currentState = STATE_PROCESSING_DATA;
-  }
-}
+  BLEScan* scan = BLEDevice::getScan();
+  scan->setActiveScan(true);
+  scan->setInterval(100);
+  scan->setWindow(99);
 
-// --------------------------------------------------------------------------------
-// Beacon Scanning and Connection
-// --------------------------------------------------------------------------------
+  BLEScanResults results = scan->start(10, false);
+  Serial.printf("[SCAN] %d device(s) found\n", results.getCount());
 
-// Scan for Neurowake Beacon device
-void startBeaconScan() {
-  Serial.println("[SCAN] Scanning for Neurowake Beacon...");
-  isBeaconScanning = true;
-  currentState = STATE_SCANNING_BEACON;
-  
-  // Configure and start BLE scan
-  BLEScan* pBLEScan = BLEDevice::getScan();
-  pBLEScan->setActiveScan(true);  // Active scan gets device names
-  pBLEScan->setInterval(100);
-  pBLEScan->setWindow(99);
-  
-  BLEScanResults foundDevices = pBLEScan->start(10, false);
-  
-  Serial.printf("[SCAN] Found %d devices\n", foundDevices.getCount());
-  
-  // Find best matching device (prioritize name match over service UUID)
-  int bestDeviceIndex = -1;
-  int matchScore = 0;  // 0=none, 1=UUID match, 2=name match
-  
-  for (int i = 0; i < foundDevices.getCount(); i++) {
-    BLEAdvertisedDevice device = foundDevices.getDevice(i);
-    String deviceName = device.getName().c_str();
-    bool isNameMatch = (deviceName == "Neurowake Beacon");
-    bool hasTargetService = device.isAdvertisingService(BLEUUID(SERVICE_UUID));
-    
-    if (isNameMatch && matchScore < 2) {
-      bestDeviceIndex = i;
-      matchScore = 2;
-    } else if (hasTargetService && matchScore < 1) {
-      bestDeviceIndex = i;
-      matchScore = 1;
+  for (int i = 0; i < results.getCount(); i++) {
+    BLEAdvertisedDevice d = results.getDevice(i);
+    if (String(d.getName().c_str()) == BEACON_NAME) {
+      Serial.printf("[SCAN] Beacon found: %s (RSSI %d)\n",
+                    d.getAddress().toString().c_str(), d.getRSSI());
+      if (s_address) delete s_address;
+      s_address  = new BLEAddress(d.getAddress());
+      s_addrType = d.getAddressType();
+      scan->clearResults();
+      return true;
     }
   }
-  
-  // Store beacon address and initiate connection
-  if (bestDeviceIndex >= 0) {
-    BLEAdvertisedDevice device = foundDevices.getDevice(bestDeviceIndex);
-    
-    Serial.printf("[OK] Found Neurowake Beacon: %s (RSSI: %d)\n", 
-                  device.getName().c_str(), device.getRSSI());
-    
-    if (pBeaconAddress != nullptr) {
-      delete pBeaconAddress;
-    }
-    pBeaconAddress = new BLEAddress(device.getAddress());
-    beaconAddrType = device.getAddressType();
-    hasBeaconAddress = true;
-    
-    pBLEScan->clearResults();
-    isBeaconScanning = false;
-    
-    delay(500);  // Brief delay before connection attempt
-    connectToBeacon();
-    return;
-  }
-  
-  // Beacon not found, retry after delay
-  Serial.println("[WARN] Neurowake Beacon not found, retrying...");
-  pBLEScan->clearResults();
-  isBeaconScanning = false;
-  delay(5000);
+
+  scan->clearResults();
+  Serial.println("[SCAN] Beacon not found");
+  return false;
 }
 
-// Connect to Beacon and set up characteristics
-void connectToBeacon() {
-  if (!hasBeaconAddress || pBeaconAddress == nullptr) {
-    Serial.println("[WARN] No beacon address available");
-    currentState = STATE_SCANNING_BEACON;
-    return;
+// ── Main connection function ───────────────────────────────────────────────────
+bool connectToBeacon() {
+  Serial.println("\n[BLE] --- Starting beacon connection sequence ---");
+
+  // Workaround 1: clear peer whitelist to prevent Service Changed indication.
+  esp_ble_gap_clear_whitelist();
+
+  // Step 1: Locate the beacon by name.
+  if (!scanForBeacon()) return false;
+
+  // Step 2: Create a fresh BLE client.
+  // Always destroy and recreate — reusing a disconnected client leaves stale
+  // Bluedroid GATTC state (handle table, conn_id, gattc_if) that corrupts the
+  // new GATT session.
+  if (s_client) {
+    delete s_client;
+    s_client = nullptr;
+    delay(200);
   }
-  
-  Serial.println("\n[BLE] Connecting to Neurowake Beacon...");
-  currentState = STATE_CONNECTING_BEACON;
-  
-  // Create client with callbacks if needed
-  if (pBeaconClient == nullptr) {
-    Serial.println("[BLE] Creating BLE client...");
-    pBeaconClient = BLEDevice::createClient();
-    pBeaconClient->setClientCallbacks(new BeaconClientCallbacks());
-    delay(100);  // Allow client initialization
+  s_client = BLEDevice::createClient();
+  s_client->setClientCallbacks(new BeaconCallbacks());
+
+  // Step 3: Establish the BLE link.  connect() blocks until the ACL link is
+  // up (or fails); onConnect() fires synchronously inside this call.
+  Serial.println("[BLE] Connecting...");
+  if (!s_client->connect(*s_address, s_addrType)) {
+    Serial.println("[BLE] Connection failed");
+    return false;
   }
-  
-  // Connect to beacon using stored address
-  Serial.println("[BLE] Establishing connection...");
-  if (!pBeaconClient->connect(*pBeaconAddress, beaconAddrType)) {
-    Serial.println("[ERROR] Connection failed");
-    hasBeaconAddress = false;
-    currentState = STATE_SCANNING_BEACON;
-    return;
+  Serial.println("[BLE] Link established");
+
+  // Step 4: Wait for the Beacon's connect_callback to complete.
+  // The nRF52840 connect_callback blocks for ~2 s:
+  //   requestPHY()                   + 1000 ms delay
+  //   requestDataLengthUpdate()      (no delay)
+  //   requestMtuExchange(247)        (no delay)
+  //   requestConnectionParameter(6) + 1000 ms delay
+  // We poll every 50 ms so onDisconnect() can fire immediately if the link
+  // drops, instead of blocking for the full 5 s budget after failure.
+  Serial.println("[BLE] Waiting 5 s for connection parameters to settle...");
+  for (int i = 0; i < 100; i++) {
+    if (!s_client->isConnected()) {
+      Serial.println("[BLE] Link dropped during settle — aborting");
+      return false;
+    }
+    delay(50);
+    yield();
   }
-  delay(200);  // Allow connection to stabilize
-  
-  // Get service
+
+  Serial.printf("[BLE] MTU: %d bytes (payload: %d)\n",
+                BLEDevice::getMTU(), BLEDevice::getMTU() - 3);
+
+  // Step 5: Flush the Bluedroid GATT attribute cache.
+  // Workaround 2: forces a live ATT_READ_BY_GRP_TYPE discovery instead of
+  // using (potentially wrong) handles cached from a previous connection.
+  Serial.println("[BLE] Flushing GATT attribute cache...");
+  esp_ble_gattc_cache_refresh(reinterpret_cast<uint8_t*>(s_address->getNative()));
+  delay(500);
+
+  if (!s_client->isConnected()) {
+    Serial.println("[BLE] Link dropped after cache flush — aborting");
+    return false;
+  }
+
+  // Step 6: Discover service and characteristics.
   Serial.println("[BLE] Discovering service...");
-  pBeaconService = pBeaconClient->getService(BLEUUID(SERVICE_UUID));
-  if (pBeaconService == nullptr) {
-    Serial.println("[ERROR] Service not found");
-    pBeaconClient->disconnect();
-    currentState = STATE_SCANNING_BEACON;
-    return;
+  BLERemoteService* svc = s_client->getService(BLEUUID(BEACON_SERVICE_UUID));
+  if (!svc) {
+    Serial.println("[BLE] Service not found");
+    s_client->disconnect();
+    return false;
   }
-  delay(100);  // Reduce stack pressure
-  
-  // Get characteristics for data reception and command sending
-  // Note: getCharacteristic() calls retrieveDescriptors() which is stack-intensive
+
   Serial.println("[BLE] Getting characteristics...");
-  
-  // CRITICAL: These operations trigger deep stack recursion
-  // Must have significant delays between them to allow stack unwinding
-  pBeaconDataChar = pBeaconService->getCharacteristic(BLEUUID(BEACON_DATA_CHAR_UUID));
-  delay(250);  // CRITICAL: Extended delay for descriptor retrieval to complete
-  
-  pBeaconCommandChar = pBeaconService->getCharacteristic(BLEUUID(BEACON_COMMAND_CHAR_UUID));
-  delay(250);  // CRITICAL: Extended delay for descriptor retrieval to complete
-  
-  if (pBeaconDataChar == nullptr || pBeaconCommandChar == nullptr) {
-    Serial.println("[ERROR] Characteristics not found");
-    pBeaconClient->disconnect();
-    currentState = STATE_SCANNING_BEACON;
-    return;
-  }
-  
-  // Subscribe to data notifications
-  Serial.println("[BLE] Subscribing to notifications...");
-  if (pBeaconDataChar->canNotify()) {
-    pBeaconDataChar->registerForNotify(beaconDataNotifyCallback);
-    delay(200);  // Allow notification setup to complete
-  } else {
-    Serial.println("[ERROR] Characteristic doesn't support notify");
-    pBeaconClient->disconnect();
-    currentState = STATE_SCANNING_BEACON;
-    return;
-  }
-  
-  // Additional delay before transitioning to data reception
+  s_dataChar = svc->getCharacteristic(BLEUUID(BEACON_DATA_UUID));
   delay(200);
-  
-  // Connection established, ready to receive data
-  Serial.println("[OK] Connected to beacon successfully");
+  s_cmdChar  = svc->getCharacteristic(BLEUUID(BEACON_CMD_UUID));
+  delay(200);
+
+  if (!s_dataChar || !s_cmdChar) {
+    Serial.println("[BLE] Characteristics not found");
+    s_client->disconnect();
+    return false;
+  }
+
+  // Step 7: Subscribe to data notifications.
+  // Workaround 3: pass false to skip arduino-esp32's broken auto CCCD write,
+  // then enable notifications manually via the esp-idf GATT API.
+  // On Bluefruit peripherals the CCCD handle is always (value handle + 1).
+  s_dataChar->registerForNotify(beaconNotifyCallback, false);
+  delay(200);
+
+  uint8_t cccdEnable[2] = {0x01, 0x00};
+  esp_err_t err = esp_ble_gattc_write_char_descr(
+      s_client->getGattcIf(),
+      s_client->getConnId(),
+      s_dataChar->getHandle() + 1,
+      sizeof(cccdEnable),
+      cccdEnable,
+      ESP_GATT_WRITE_TYPE_RSP,
+      ESP_GATT_AUTH_REQ_NONE);
+
+  if (err != ESP_OK) {
+    // Not fatal: notifications may still route through Bluedroid's internal
+    // map even without a live CCCD write.
+    Serial.printf("[WARN] CCCD write returned 0x%02x — notifications may still work\n", err);
+  } else {
+    Serial.println("[BLE] Notifications enabled via CCCD write");
+  }
+  delay(200);
+
+  // Ready to receive epoch data.
+  ecgBufferIndex    = 0;
+  epochReady        = false;
   isBeaconConnected = true;
-  ecgBufferIndex = 0;
-  ecgDataComplete = false;
-  
-  // Yield before state transition
-  yield();
-  currentState = STATE_RECEIVING_DATA;
+
+  Serial.println("[OK] Beacon connected — waiting for first epoch");
+  return true;
 }
 
-// --------------------------------------------------------------------------------
-// Beacon Control
-// --------------------------------------------------------------------------------
-
-// Send sleep command to Beacon (0 = continuous mode, >0 = deep sleep seconds)
-void sendSleepCommand(uint32_t sleepSeconds) {
-  if (!isBeaconConnected || pBeaconCommandChar == nullptr) return;
-  pBeaconCommandChar->writeValue((uint8_t*)&sleepSeconds, sizeof(uint32_t));
+// ── Beacon power management ────────────────────────────────────────────────────
+void sendBeaconSleepCommand(uint32_t sleepSeconds) {
+  if (!isBeaconConnected || !s_cmdChar) return;
+  s_cmdChar->writeValue(reinterpret_cast<uint8_t*>(&sleepSeconds), sizeof(uint32_t));
 }

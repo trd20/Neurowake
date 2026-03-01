@@ -6,6 +6,7 @@ Model/scripts/convert_model_to_h.py
 Model/collection/ble_data_logger.py
 Model/scripts/test.py
 neurowake station/.pio/
+neurowake beacon/.pio/
 
 
 # Ignore all .pkl and .json files in the models folder
