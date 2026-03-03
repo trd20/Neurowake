@@ -56,7 +56,7 @@ graph TD
 
 ## 2. Hardware Platform
 
-The Station firmware targets the **Seeed Studio XIAO ESP32-S3 (Plus variant)**. The ESP32-S3 is a dual-core microcontroller integrating a 2.4 GHz radio capable of simultaneous BLE and WiFi operations.
+The Station firmware targets the **Seeed Studio XIAO ESP32-S3**. This is a dual-core microcontroller integrating a 2.4 GHz radio capable of simultaneous BLE and WiFi operations.
 
 ### Pin Assignments
 
@@ -75,7 +75,7 @@ The Station firmware targets the **Seeed Studio XIAO ESP32-S3 (Plus variant)**. 
 
 ## 3. Architecture
 
-The firmware is structured as in different modular files, each with a specific responsibility wihtin the overall system. No module contains logic that belongs to another, classification does not interact with the database directly, the alarm engine does not drive hardware, and the BLE server does not perform WiFi operations.
+The firmware is structured in different modular folders and files, each with a specific responsibility wihtin the overall system. No module contains logic that belongs to another, classification does not interact with the database directly, the alarm engine does not drive hardware, and the BLE server does not perform WiFi operations.
 
 ### Directory Structure
 
@@ -86,8 +86,8 @@ neurowake station/
 │   ├── core/
 │   │   └── config.h               # Global constants, enums, extern declarations
 │   ├── communication/
-│   │   ├── ble_server.h           # Provisioning GATT peripheral API
-│   │   └── ble_client.h           # Beacon GATT central API
+│   │   ├── ble_server.h           # Provisioning peripheral API
+│   │   └── ble_client.h           # Beacon central API
 │   ├── networking/
 │   │   ├── wifi_manager.h         # Async WiFi scan/connect
 │   │   ├── supabase_auth.h        # JWT session management
@@ -132,7 +132,7 @@ Each boot progresses through two sequential phases, phase 1 for provisioning the
 sequenceDiagram
     participant App as Mobile App
     participant Station as Neurowake Station
-    participant Cloud as Cloud Database
+    participant Cloud as Supabase (database)
     participant Beacon as Neurowake Beacon
 
     Note over Station: PHASE 1 — Setup and Credential Configuration
