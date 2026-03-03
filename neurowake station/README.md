@@ -233,16 +233,14 @@ flowchart TD
 `feature_extraction.c` computes 31 time-domain and complexity features from the 1,500-sample double-precision buffer. The features are organised into five categories:
 
 | Category | Features |
-
 |---|---|
-
 | **Statistical** | Mean, Median, Variance, Standard Deviation, Min, Max, Range, IQR, CV, MAD |
 | **Shape & Distribution** | Skewness, Kurtosis, RSSQ, Shape Factor, Crest Factor, Impulse Factor, Margin Factor |
 | **Signal Dynamics** | Zero Crossing Rate (ZRC), Slope Sign Changes (SSC), WAMP, Waveform Length |
 | **Complexity & Fractal** | Katz Fractal Dimension, Log Energy Entropy, Mean TEO |
 | **Specialised** | Log Detector, V-Order (v=3), V-Order (v=4), Autocorrelation (Lag 1), MAS, Mobility, Complexity |
 
-|---|---|
+
 
 ### 6.2 Memory Management During Classification
 
@@ -328,17 +326,13 @@ sequenceDiagram
 The Station communicates with Supabase over HTTPS. All requests are authenticated using the user's session token, which is managed automatically — the firmware validates the token before each request and renews it silently if it has expired. Each database call opens a secure connection, sends the request, and immediately closes the connection to free memory for other operations.
 
 | Operation | Endpoint | Trigger | Functionality |
-
 |---|---|---|---|
-
 | Fetch night record | `GET /rest/v1/nights` | Boot / new night detected | Loads tonight's alarm window and schedule settings so the Station knows when to trigger the alarm |
 | Post stage transition | `POST /rest/v1/sleep_data` | Every sleep stage change | Records each new sleep stage and its timestamp, building the hypnogram that the App displays |
 | Patch final metrics | `PATCH /rest/v1/nights` | Alarm fires | Writes the final session summary — actual wake-up time and aggregated sleep statistics — back to tonight's record |
 | Fetch user age | `GET /rest/v1/user_info` | After night record fetch | Retrieves the user's age, which is used by the smart alarm engine to adjust thresholds |
 | Validate token | `GET /auth/v1/user` | On auth, then every 5 min | Confirms the stored session is still valid before making any database write |
 | Refresh token | `POST /auth/v1/token` | On 401 response | Exchanges the stored refresh token for a new session when the current one has expired |
-
-|---|---|---|---|
 
 ---
 
@@ -349,15 +343,12 @@ The Station communicates with Supabase over HTTPS. All requests are authenticate
 ### 10.1 LED State Indicator
 
 | State | Pattern | Interval |
-
 |---|---|---|
-
 | `STATE_COMPLETE`, `STATE_OPERATIONAL` | Solid ON | — |
 | `STATE_ERROR` | Rapid blink | 25 ms |
 | Active operations (scanning, connecting, classifying) | Fast blink | 100 ms |
 | Idle / waiting (advertising, waiting credentials) | Slow blink | 500 ms |
 
-|---|---|---|
 
 ### 10.2 OLED Display (SH1107 128×128)
 
@@ -466,9 +457,7 @@ build_flags  =
 ### Library Dependencies
 
 | Library | Version | Purpose |
-
 |---|---|---|
-
 | `adafruit/Adafruit SH110X` | ^2.1.10 | SH1107 OLED driver |
 | `adafruit/Adafruit GFX Library` | ^1.11.9 | Graphics primitives |
 | `adafruit/Adafruit SSD1306` | ^2.5.7 | Dependency of Adafruit GFX |
@@ -476,21 +465,17 @@ build_flags  =
 | `bblanchon/ArduinoJson` | ^7.0.0 | BLE payload and HTTP response parsing |
 | `earlephilhower/ESP8266Audio` | ^1.9.7 | I²S RTTTL alarm generation |
 
-|---|---|---|
 
 ---
 
 ## 14. Related Documentation
 
 | Document | Description |
-
 |---|---|
-
 | [Beacon Firmware Reference](../neurowake%20beacon/README.md) | EOG acquisition, BLE peripheral implementation, power management |
 | [Database Reference](../database/README.md) | Schema, RLS policies, component interaction diagrams |
 | [Smart Alarm Research Justification](src/processing/README.md) | Peer-reviewed medical literature backing for every alarm threshold |
 | [Model Directory](../model/README.md) | Model training pipeline, feature extraction library, data sources |
 
-|---|---|
 
 ---
