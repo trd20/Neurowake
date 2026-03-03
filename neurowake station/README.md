@@ -375,15 +375,7 @@ The model is an XGBoost classifier — a type of ensemble model that combines 80
 
 ### 11.3 The 31 Signal Characteristics
 
-Before the model can make a prediction, the raw eye-movement signal must be transformed into 31 numerical descriptors that capture different aspects of the recording. These fall into five groups:
-
-| Group |
-|---|
-| **Statistical** |
-| **Shape & Distribution** |
-| **Signal Dynamics** |
-| **Complexity & Fractal** |
-| **Specialised** |
+Before the model can make a prediction, the raw eye-movement signal must be transformed into 31 numerical features that capture different aspects of the recording.
 
 ### 11.4 Deployment on the Microcontroller
 
