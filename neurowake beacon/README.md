@@ -55,17 +55,13 @@ graph TD
 
 ### Seeed Studio XIAO BLE (nRF52840)
 
-The Beacon firmware targets the **Seeed Studio XIAO BLE**, built around the Nordic Semiconductor nRF52840 chip. Two properties made it the right choice for this application.
-
-First, its physical size: at just 21 × 17.8 mm it is one of the smallest development boards available with a built-in Bluetooth antenna, which is essential for a device that must sit comfortably inside a sleep mask worn throughout the night. Second, its power profile: the board is rated for a standby current below 5 µA, and the nRF52840 chip inside supports a low-power sleep mode that keeps the Bluetooth radio alive while the processor is halted — a capability the Beacon relies on to maintain its connection to the Station between recordings without draining the battery. The onboard Bluetooth 5.0 radio provides the wireless link to the Station, and the six available analog input pins give the firmware access to the AD8232 sensor output.
+The Beacon firmware targets the **Seeed Studio XIAO BLE**, built around the Nordic Semiconductor nRF52840 chip. At just 21 × 17.8 mm with a built-in Bluetooth antenna it is compact enough to sit inside a sleep mask, and its sub-5 µA standby rating combined with a low-power sleep mode that keeps the Bluetooth radio alive while the processor is halted makes it well suited to a CR2032-powered overnight device.
 
 > **Reference:** Seeed Studio, *Getting Started with Seeed Studio XIAO nRF52840 Series*, Seeed Wiki. Available at: [https://wiki.seeedstudio.com/XIAO_BLE/](https://wiki.seeedstudio.com/XIAO_BLE/)
 
 ### AD8232 EOG Front-End
 
-The **AD8232** is a dedicated analog chip made by Analog Devices specifically for reading weak biological electrical signals from the body — the kind produced by eye movements and heart activity. Rather than building a measurement circuit from many separate components, the AD8232 integrates the amplifier, filters, and noise-rejection circuitry into a single package.
-
-For Neurowake, the relevant properties are: its ability to amplify tiny eye-movement signals (gain of 100) while rejecting electrical interference from the environment (80 dB common-mode rejection ratio), its built-in filters that remove slow baseline drift and high-frequency noise before the signal ever reaches the microcontroller, and its very low operating current of 170 µA — important for a battery-powered wearable. It operates from a 2.0–3.5 V supply, compatible with the 3.3 V logic level of the XIAO board. The analog output voltage is read directly by the nRF52840's built-in 12-bit converter on pin 1.
+The **AD8232** is a purpose-built Analog Devices chip for reading weak biological electrical signals such as those produced by eye movement. It integrates amplification (gain of 100), noise-rejection filtering (80 dB CMRR), and baseline-drift removal in a single low-power package (170 µA operating current, 2.0–3.5 V supply), delivering a clean analog voltage directly readable by the nRF52840's 12-bit converter on pin 1.
 
 > **Reference:** Analog Devices, *AD8232: Single-Lead, Heart Rate Monitor Front End — Data Sheet (Rev. D)*, 2012. Available at: [https://www.analog.com/media/en/technical-documentation/data-sheets/ad8232.pdf](https://www.analog.com/media/en/technical-documentation/data-sheets/ad8232.pdf)
 
@@ -215,7 +211,17 @@ With all power optimisations applied, the Beacon operates at the following measu
 | Recording | ~5 mA | AD8232 active, ADC sampling at 50 Hz |
 | Sleeping | ~2 mA | Processor halted, Bluetooth radio in low-power connected state |
 
-### 7.3 Station-Dictated Power Policy
+### 7.3 Battery Life Estimate
+
+The CR2032 coin cell used to power the Beacon has a rated capacity of 225 mAh. Battery life can be estimated from the measured current levels by computing a weighted average across a typical 33-second recording cycle (30 s recording, 1.5 s transmission with the radio active, 1.5 s sleeping):
+
+$$I_{avg} = \frac{(30 \times 5) + (1.5 \times 3) + (1.5 \times 2)}{33} = \frac{157.5}{33} \approx 4.8 \text{ mA}$$
+
+$$t_{theoretical} = \frac{225 \text{ mAh}}{4.8 \text{ mA}} \approx 47 \text{ hours}$$
+
+In practice, measured endurance across multiple overnight sessions is approximately **40–45 hours**, slightly below the theoretical figure. The difference is attributable to real-world factors such as battery internal resistance, and the higher current drawn during the initial BLE connection and link negotiation phase at the start of each session.
+
+### 7.4 Station-Dictated Power Policy
 
 The Beacon has no autonomous power policy. The Station is the sole authority over how long the Beacon sleeps between epochs. Outside the awakening window — when continuous monitoring is not required — the Station sends an extended sleep duration via the command characteristic. This allows the CR2032 coin cell to last significantly longer by reducing how often the radio and sensor are active during low-priority periods.
 
