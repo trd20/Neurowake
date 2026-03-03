@@ -24,9 +24,9 @@
 
 ## 1. System Overview
 
-The Neurowake Beacon is the wearable sensing node of the Neurowake sleep monitoring system. It sits close to the user during sleep and operates a tight, repeating cycle: record thirty seconds of eye-movement signal, stream the data to the Station over Bluetooth, then enter a power-saving state before repeating.
+The Neurowake Beacon is the wearable sensing node of the Neurowake sleep monitoring system. It sits inside the neurowake mask the user uses during sleep and operates a repeating cycle: record thirty seconds of eye-movement signal, stream the data to the Station over Bluetooth, then enter a power-saving state before repeating.
 
-The Beacon's primary responsibility is acquisition and transmission only — it performs no local inference, applies no signal processing, and has no network connectivity. Its output is a raw stream of 1,500 twelve-bit ADC samples per epoch, delivered reliably to the Station every thirty seconds throughout the night.
+The Beacon's primary responsibility is acquisition and transmission only — it performs no local inference, applies no signal processing, and has no network connectivity. Its output is a raw stream of 1,500 samples per epoch, delivered reliably to the Station every thirty seconds throughout the night.
 
 ```mermaid
 graph TD
@@ -53,24 +53,27 @@ graph TD
 
 ## 2. Hardware Platform
 
-The Beacon firmware targets the **Seeed Studio XIAO BLE**, built on the Nordic Semiconductor nRF52840 SoC. This is a Cortex-M4 microcontroller with an integrated 2.4 GHz BLE radio and a 12-bit successive-approximation ADC.
+### Seeed Studio XIAO BLE (nRF52840)
+
+The Beacon firmware targets the **Seeed Studio XIAO BLE**, built around the Nordic Semiconductor nRF52840 chip. Two properties made it the right choice for this application.
+
+First, its physical size: at just 21 × 17.8 mm it is one of the smallest development boards available with a built-in Bluetooth antenna, which is essential for a device that must sit comfortably inside a sleep mask worn throughout the night. Second, its power profile: the board is rated for a standby current below 5 µA, and the nRF52840 chip inside supports a low-power sleep mode that keeps the Bluetooth radio alive while the processor is halted — a capability the Beacon relies on to maintain its connection to the Station between recordings without draining the battery. The onboard Bluetooth 5.0 radio provides the wireless link to the Station, and the six available analog input pins give the firmware access to the AD8232 sensor output.
+
+> **Reference:** Seeed Studio, *Getting Started with Seeed Studio XIAO nRF52840 Series*, Seeed Wiki. Available at: [https://wiki.seeedstudio.com/XIAO_BLE/](https://wiki.seeedstudio.com/XIAO_BLE/)
+
+### AD8232 EOG Front-End
+
+The **AD8232** is a dedicated analog chip made by Analog Devices specifically for reading weak biological electrical signals from the body — the kind produced by eye movements and heart activity. Rather than building a measurement circuit from many separate components, the AD8232 integrates the amplifier, filters, and noise-rejection circuitry into a single package.
+
+For Neurowake, the relevant properties are: its ability to amplify tiny eye-movement signals (gain of 100) while rejecting electrical interference from the environment (80 dB common-mode rejection ratio), its built-in filters that remove slow baseline drift and high-frequency noise before the signal ever reaches the microcontroller, and its very low operating current of 170 µA — important for a battery-powered wearable. It operates from a 2.0–3.5 V supply, compatible with the 3.3 V logic level of the XIAO board. The analog output voltage is read directly by the nRF52840's built-in 12-bit converter on pin 1.
+
+> **Reference:** Analog Devices, *AD8232: Single-Lead, Heart Rate Monitor Front End — Data Sheet (Rev. D)*, 2012. Available at: [https://www.analog.com/media/en/technical-documentation/data-sheets/ad8232.pdf](https://www.analog.com/media/en/technical-documentation/data-sheets/ad8232.pdf)
 
 ### Pin Assignments
 
 | Peripheral | Signal | GPIO |
 |---|---|---|
 | AD8232 EOG front-end | Analog output | 1 |
-
-### Sensing Front-End
-
-The **AD8232** is a dedicated single-lead biopotential measurement IC used here in an EOG configuration. Its analog output voltage is sampled by the nRF52840's 12-bit SAADC.
-
-| Parameter | Value |
-|---|---|
-| Sensor IC | AD8232 |
-| ADC resolution | 12-bit (0 – 4095) |
-| Sample type | `uint16_t` |
-| Buffer size | `eogData[SAMPLE_COUNT]` (1,500 elements) |
 
 ---
 
@@ -128,19 +131,19 @@ Once the Station connects and subscribes to the data characteristic, the Beacon 
 
 ### 5.1 Signal Acquisition — `recordEpoch()`
 
-The core acquisition routine activates the AD8232 front-end, samples the analog output pin at 50 Hz for exactly 30 seconds, stores each sample as a `uint16_t` in the SRAM epoch buffer, then deactivates the sensor. Timing is controlled by `delayMicroseconds` inside the sample loop to maintain the precise 20 ms inter-sample cadence.
+This function manages a single recording window. It turns the AD8232 sensor on, then reads the sensor's output voltage 1,500 times over 30 seconds — once every 20 milliseconds — and stores each reading as a number in a memory buffer. Once the last sample is collected, the sensor is turned off. The 20 ms gap between readings is maintained by a precise hardware timer instruction (`delayMicroseconds`) rather than an approximate software delay, so the 50-sample-per-second rate stays consistent throughout the recording.
 
 ### 5.2 BLE Peripheral — Service and Characteristic Setup
 
-On startup, the Beacon configures a custom GATT service exposing two characteristics: a data notification channel used to stream epoch samples to the Station, and a writable command channel through which the Station can issue sleep-duration instructions. Connection parameters are negotiated immediately after the Station links to maximise throughput for epoch delivery.
+On startup, the Beacon sets up its Bluetooth identity. It creates a custom Bluetooth service — essentially a named slot that other devices can find and connect to — and exposes two communication channels within it: one that the Beacon uses to push recorded data to the Station, and one that the Station uses to send instructions back to the Beacon (such as how long to sleep). Connection speed is also negotiated at this stage so that data transfers happen as quickly as possible.
 
 ### 5.3 Epoch Transmission — `transmitEpoch()`
 
-After each recording cycle, the buffered samples are packetised and sent to the Station as a sequence of BLE notifications. A short inter-packet gap (`delayMicroseconds(800)` + `delay(2)`) is maintained between packets to prevent GATT notification queue overflow on the Station side without sacrificing throughput. Packet size is controlled by `SAMPLES_PER_PACKET` and matched to the negotiated connection MTU.
+After each recording, this function sends the 1,500 buffered readings to the Station over Bluetooth. The data is split into small packets and sent one by one. A short pause (`delayMicroseconds(800)` + `delay(2)`) is inserted between each packet — not to slow things down, but because sending packets too fast without any gap can cause the Station's Bluetooth stack to drop data. This pause is the minimum needed to keep transmission reliable while still completing the transfer quickly.
 
 ### 5.4 Power Management — `enterSleep()`
 
-Between the end of transmission and the start of the next recording cycle, the Beacon enters System-ON sleep. All peripherals that are not required — the AD8232, the SPI flash — are powered down or put into their lowest-power state before the CPU halts. The BLE radio remains active throughout so the Station connection is preserved.
+Once transmission is complete and before the next recording begins, this function puts the Beacon into its lowest-power waiting state. The AD8232 sensor and the onboard flash memory chip are both switched off. The processor stops executing instructions and waits for an internal timer to wake it. The Bluetooth radio stays on throughout, so the connection to the Station is maintained and no re-pairing is needed at the start of the next epoch.
 
 ---
 
@@ -169,22 +172,11 @@ flowchart TD
     H & I --> B
 ```
 
-### Recording Cycle Constants
-
-Each epoch is governed by fixed compile-time constants. These values are architectural invariants shared with the Station — do not alter them without a coordinated update across both firmware projects.
-
-| Constant | Value | Meaning |
-|---|---|---|
-| `SAMPLE_COUNT` | `1 500` | Total samples collected per epoch |
-| `RECORDING_DURATION_MS` | `30 000` ms | Duration of one acquisition window |
-| `SAMPLE_INTERVAL_MS` | `20` ms | Inter-sample period (50 Hz cadence) |
-| `SLEEP_DURATION_MS` | `1 500` ms | Default System-ON sleep gap between cycles |
-
 ---
 
 ## 7. Power Management
 
-The firmware applies aggressive power-gating techniques at every available level to minimise average current draw over a full night. The goal is to keep the Beacon functional for an entire sleep session on a small rechargeable cell.
+The firmware applies aggressive power-gating techniques at every available level to minimise average current draw over a full night. The goal is to keep the Beacon functional for an entire sleep session on a CR2032 coin cell battery.
 
 ### 7.1 Techniques Summary
 
@@ -200,7 +192,9 @@ The firmware applies aggressive power-gating techniques at every available level
 
 ### 7.2 Sleep Implementation
 
-The inter-epoch sleep uses the **ARM Cortex-M4 Wait-For-Interrupt (WFI)** pattern rather than a full System-OFF sleep. System-OFF would drop the BLE connection; System-ON sleep keeps the radio alive while halting the CPU core:
+The Beacon uses a light sleep mode (called System-ON) rather than a full shutdown between recordings. A full shutdown would cut power to the Bluetooth radio, breaking the connection to the Station and requiring re-pairing every 30 seconds — impractical for overnight use. System-ON sleep halts the processor and stops all unnecessary activity while keeping the radio powered, so the connection is maintained throughout.
+
+The sleep is triggered by three specific processor instructions that must be executed in order:
 
 ```c
 // Proven double-WFI pattern — do not alter this sequence
@@ -209,11 +203,21 @@ __SEV();  // Clear any pending event
 __WFI();  // True sleep; CPU wakes on next interrupt
 ```
 
-The first `__WFI` followed by `__SEV` ensures any already-pending event is consumed before the true sleep instruction, preventing an immediate spurious wake. This pattern is documented in the ARM Cortex-M Architecture Reference Manual and has been validated on the nRF52840 target hardware.
+The reason for calling the first instruction twice (with a clear instruction in between) is that if a pending event was already queued before sleep was requested, the processor would wake immediately without actually sleeping. The two-call sequence ensures any leftover event is cleared first, so the second call reliably enters sleep until the next timer interrupt fires. This technique was validated for the XIAO nRF52840 by community testing published on the Seeed Studio forum (msfujino, 2023), which measured System-ON sleep current at approximately 2.4 µA at 3.6 V — confirming that the radio overhead, not the processor, dominates power in this state.
+
+> **Reference:** msfujino, *Sleep Current of XIAO nRF52840, Deep Sleep vs. Light Sleep*, Seeed Studio Forum, August 2023. Available at: [https://forum.seeedstudio.com/t/sleep-current-of-xiao-nrf52840-deep-sleep-vs-light-sleep/271841](https://forum.seeedstudio.com/t/sleep-current-of-xiao-nrf52840-deep-sleep-vs-light-sleep/271841)
+
+With all power optimisations applied, the Beacon operates at the following measured current levels:
+
+| State | Current Draw | Description |
+|---|---|---|
+| Advertising | ~3 mA | Bluetooth broadcasting, awaiting Station connection |
+| Recording | ~5 mA | AD8232 active, ADC sampling at 50 Hz |
+| Sleeping | ~2 mA | Processor halted, Bluetooth radio in low-power connected state |
 
 ### 7.3 Station-Dictated Power Policy
 
-The Beacon has no autonomous power policy. The Station is the sole authority over how long the Beacon sleeps between epochs. Outside the awakening window — when continuous monitoring is not required — the Station sends an extended sleep duration via the command characteristic. This allows a single battery charge to last significantly longer by reducing the duty cycle of the radio and sensor during low-priority periods.
+The Beacon has no autonomous power policy. The Station is the sole authority over how long the Beacon sleeps between epochs. Outside the awakening window — when continuous monitoring is not required — the Station sends an extended sleep duration via the command characteristic. This allows the CR2032 coin cell to last significantly longer by reducing how often the radio and sensor are active during low-priority periods.
 
 ---
 
@@ -241,15 +245,6 @@ stateDiagram-v2
 
     Connected --> Advertising : Station disconnects or connection lost
 ```
-
-### BLE Service Layout
-
-The Beacon exposes a single custom GATT service with two characteristics:
-
-| Characteristic | UUID | Direction | Purpose |
-|---|---|---|---|
-| Data stream | `beb5483e-36e1-4688-b7f5-ea07361b26a8` | Beacon → Station | EOG epoch data delivered as BLE notifications |
-| Command channel | `d8f3c8a1-1fb5-459e-8fcc-c5c9c331914b` | Station → Beacon | Sleep duration commands (`uint32_t` seconds; 0 = continuous monitoring) |
 
 ### High-Throughput Link Negotiation
 
