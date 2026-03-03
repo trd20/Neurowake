@@ -319,20 +319,18 @@ sequenceDiagram
     Station-->>App: Setup complete
 ```
 
-### 9.2 Cloud Database Integration
+### 9.2 Supabase Integration
 
-All communication with the cloud database happens over a secure encrypted connection. Every request is preceded by a credential check to ensure the user's session is still valid, and the session is silently renewed in the background if it has expired.
+The Station communicates with Supabase exclusively over HTTPS using `WiFiClientSecure` with `setInsecure()` (certificate pinning is deferred to a future firmware revision). Each database function allocates a `WiFiClientSecure` on the heap, opens an `HTTPClient` within a scoped block, performs the request, closes the `HTTPClient` before the scope ends, then frees the `WiFiClientSecure`. This destruction order is manda Endpoingnt |tory: `HTTPClient` stores a raw pointer to the `WiFiClientSecure` and calls `_client->stop()` in its destructor. Freeing the client before the `HTTPClient` destructor runs corrupts the heap free-list, causing the next `malloc()` to trigger a `LoadProhibited` exception.
 
-The Station interacts with the cloud for six distinct purposes:
-
-| Purpose | When it happens |
-|---|---|
-| **Load tonight's schedule** — reads the user's target wake-up time and alarm window set in the app | At startup and when a new night is detected |
-| **Record a stage change** — logs the new sleep stage and timestamp to build the nightly hypnogram | Every time the classified stage changes |
-| **Save the final session summary** — writes total sleep time, stage breakdown, and actual wake-up time | When the alarm is triggered at the end of the night |
-| **Fetch the user's age** — used by the alarm engine to apply age-appropriate thresholds | Once per session, after loading the night record |
-| **Verify account credentials** — confirms the user's session token is still valid | At startup, then every 5 minutes |
-| **Renew account credentials** — automatically refreshes an expired session token | Whenever the cloud rejects a request due to an expired session |
+| Operation | Endpoint | Trigger |
+|---|---|---|
+| Fetch night record | `GET /rest/v1/nights` | Boot / new night detected |
+| Post stage transition | `POST /rest/v1/sleep_data` | Every stage change |
+| Patch final metrics | `PATCH /rest/v1/nights` | Alarm fires |
+| Fetch user age | `GET /rest/v1/user_info` | After night record fetch |
+| Validate token | `GET /auth/v1/user` | On auth, then every 5 min |
+| Refresh token | `POST /auth/v1/token` | On 401 response |
 
 ---
 
