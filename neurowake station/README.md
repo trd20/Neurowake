@@ -34,22 +34,22 @@ The Station's primary responsibility is to receive raw electrooculography (EOG) 
 ```mermaid
 graph TD
     subgraph Physical["Physical Environment"]
-        Beacon["Neurowake Beacon\nWearable eye-movement sensor"]
-        Station["Neurowake Station\nSleep classification hub"]
+        Beacon["Neurowake Beacon - Wearable eye-movement sensor"]
+        Station["Neurowake Station - Sleep classification hub"]
     end
 
     subgraph Cloud["Cloud Storage"]
-        DB[("Cloud Database\nSleep records & history")]
+        DB[("Supabase (Database) - Sleep records & history")]
     end
 
     subgraph App["Mobile Application"]
-        AppUI["Neurowake App\nSchedule · Dashboard · History"]
+        AppUI["Neurowake App - Schedule · Dashboard · History"]
     end
 
-    Beacon -- "Wireless sensor data\nevery 30 seconds" --> Station
-    Station -- "Uploads sleep stages\nand session metrics" --> DB
-    AppUI -- "Reads and writes\nsleep schedule & history" --> DB
-    AppUI -- "Initial setup\nWiFi and account credentials" --> Station
+    Beacon -- "Wireless sensor data every 30 seconds" --> Station
+    Station -- "Uploads sleep stages and session metrics" --> DB
+    AppUI -- "Reads and writes sleep schedule & history" --> DB
+    AppUI -- "Initial setup - WiFi and account credentials" --> Station
 ```
 
 ---
@@ -81,7 +81,7 @@ The firmware is structured in different modular folders and files, each with a s
 
 ```
 neurowake station/
-├── platformio.ini
+├── platformio.ini                     # PlatformIO project configuration and build settings
 ├── include/
 │   ├── core/
 │   │   └── config.h               # Global constants, enums, extern declarations
@@ -96,30 +96,30 @@ neurowake station/
 │   │   └── interface_controller.h # LED, button, OLED, audio
 │   └── processing/
 │       ├── sleep_detector.h       # Epoch pipeline public API
-│       ├── sleep_stage_classifier.h
+│       ├── sleep_stage_classifier.h  # Sleep stage classifier interface
 │       ├── feature_extraction.h   # C library interface
 │       ├── awakening_manager.h    # Smart alarm engine
 │       ├── sleep_metrics.h        # Per-night accumulators
 │       └── sleep_database.h       # Supabase HTTPS calls
 └── src/
-    ├── main.cpp
+    ├── main.cpp                       # Firmware entry point, setup() and loop(), state machine
     ├── communication/
-    │   ├── ble_server.cpp
-    │   └── ble_client.cpp
+    │   ├── ble_server.cpp             # BLE GATT provisioning server implementation
+    │   └── ble_client.cpp             # BLE central client for Beacon connection
     ├── networking/
-    │   ├── wifi_manager.cpp
-    │   ├── supabase_auth.cpp
-    │   └── time_sync.cpp
+    │   ├── wifi_manager.cpp           # Non-blocking WiFi scan and connection
+    │   ├── supabase_auth.cpp          # JWT token validation and refresh
+    │   └── time_sync.cpp              # NTP clock synchronisation
     ├── hardware/
-    │   ├── interface_controller.cpp
-    │   └── i2c_slave_stub.c       # ESP32-S3 link workaround
+    │   ├── interface_controller.cpp   # LED, button, OLED display, and audio control
+    │   └── i2c_slave_stub.c           # ESP32-S3 link workaround
     └── processing/
-        ├── sleep_detector.cpp
-        ├── sleep_stage_classifier.cpp
-        ├── feature_extraction.c   # 31-feature time-domain C library
-        ├── awakening_manager.cpp
-        ├── sleep_metrics.cpp
-        └── sleep_database.cpp
+        ├── sleep_detector.cpp         # Epoch pipeline orchestrator
+        ├── sleep_stage_classifier.cpp # XGBoost model inference wrapper
+        ├── feature_extraction.c       # 31-feature time-domain C library
+        ├── awakening_manager.cpp      # Smart alarm decision engine
+        ├── sleep_metrics.cpp          # Per-night session accumulators
+        └── sleep_database.cpp         # Supabase HTTPS database operations
 ```
 
 ---
@@ -132,7 +132,7 @@ Each boot progresses through two sequential phases, phase 1 for provisioning the
 sequenceDiagram
     participant App as Mobile App
     participant Station as Neurowake Station
-    participant Cloud as Supabase (database)
+    participant Cloud as Supabase (Database)
     participant Beacon as Neurowake Beacon
 
     Note over Station: PHASE 1 — Setup and Credential Configuration
@@ -161,7 +161,6 @@ sequenceDiagram
         Station->>Station: Classify current sleep stage
         Station->>Station: Check whether to trigger the alarm
         Station->>Cloud: Record any sleep stage change
-        Station->>Beacon: Tell Beacon when to sleep to save battery
     end
 
     Station->>Cloud: Save final sleep session summary
@@ -176,27 +175,27 @@ Once setup is complete, the Station switches from serving the app to actively mo
 
 ## 5. Module Reference
 
-### 5.1 Central Configuration
+### 5.1 Central Configuration — `include/core/config.h`, `src/core/config.cpp`
 
 All shared settings — hardware pin numbers, Bluetooth identifiers, system-wide constants, and the state definitions used across the firmware — are declared in a single configuration file. Any value that two or more modules need to agree on lives there, ensuring consistency across the whole system.
 
-### 5.2 Bluetooth Setup Server
+### 5.2 Bluetooth Setup Server — `src/communication/ble_server.cpp`
 
 During Phase 1, the Station acts as a Bluetooth accessory that the mobile app can connect to. Through this connection, the app delivers the home WiFi network credentials and the user's account session. The Station uses this information to join the network and authenticate with the cloud database.
 
-### 5.3 Bluetooth Beacon Client
+### 5.3 Bluetooth Beacon Client — `src/communication/ble_client.cpp`
 
 During Phase 2, the Station switches to acting as a Bluetooth client that seeks out and connects to the Beacon. Once connected, it subscribes to receive a continuous stream of eye-movement readings. Several specific compatibility measures are applied internally to ensure a reliable connection between the two different hardware platforms.
 
-### 5.4 WiFi Manager
+### 5.4 WiFi Manager — `src/networking/wifi_manager.cpp`
 
 All WiFi operations — scanning for available networks and connecting to one — run without blocking the rest of the system. This allows the Station to remain responsive to the app over Bluetooth while simultaneously managing the WiFi connection in the background.
 
-### 5.5 Account Authentication
+### 5.5 Account Authentication — `src/networking/supabase_auth.cpp`
 
 The Station validates the user's account credentials against the cloud before each data upload. If the credentials have expired, it automatically renews them. This check runs periodically in the background so that cloud communication is always ready without interrupting the monitoring loop.
 
-### 5.6 Sleep Processing Orchestrator
+### 5.6 Sleep Processing Orchestrator — `src/processing/sleep_detector.cpp`
 
 This is the central coordinator of the monitoring pipeline. Each time a complete 30-second block of eye-movement data arrives from the Beacon, this module drives the full analysis sequence: classifying the sleep stage, updating the running session totals, detecting any stage change, evaluating the smart alarm, and refreshing the on-screen display.
 
@@ -208,15 +207,15 @@ Each 30-second epoch from the Beacon is processed through a deterministic pipeli
 
 ```mermaid
 flowchart TD
-    A["Eye-movement readings arrive\nwirelessly from the Beacon\n(1,500 data points per 30 s)"] -->|Data collection complete| B
+    A["Eye-movement readings arrive wirelessly from the Beacon (1,500 data points per 30 s)"] -->|Data collection complete| B
 
-    B["System detects the data block is ready\nand begins the analysis"] --> C
+    B["System detects the data block is ready and begins the analysis"] --> C
 
-    C["Readings are converted into\na format suitable for analysis"] --> D
+    C["Readings are converted into a format suitable for analysis"] --> D
 
-    D["31 signal characteristics are extracted\nfrom the eye-movement recording\ne.g. movement frequency, signal complexity"] --> E
+    D["31 signal characteristics are extracted from the eye-movement recording, e.g. movement frequency, signal complexity"] --> E
 
-    E["The on-device AI model analyses\nthe 31 characteristics and predicts\nthe current sleep stage"] --> F
+    E["The on-device AI model analyses the 31 characteristics and predicts the current sleep stage"] --> F
 
     F{Which sleep stage?}
     F -->|0| G[Awake]
@@ -225,7 +224,7 @@ flowchart TD
     F -->|3| J[REM Sleep]
     F -->|unrecognised| K[Unknown]
 
-    G & H & I & J --> L["Session totals updated\nStage change recorded if different\nAlarm evaluated"]
+    G & H & I & J --> L["Session totals updated - Stage change recorded if different - Alarm evaluated"]
     K --> L
 ```
 
@@ -245,6 +244,12 @@ flowchart TD
 ### 6.2 Memory Management During Classification
 
 Converting 1,500 readings into the high-precision format required for analysis requires roughly 12 KB of temporary memory. Rather than reserving this space permanently, the system allocates it only for the brief moment it is needed and releases it immediately afterwards. This matters because the microcontroller juggles multiple tasks simultaneously — wireless communication alone occupies a substantial portion of available memory — so keeping temporary allocations short-lived prevents the system from running out of space mid-operation.
+
+### 6.3 Why the Database Is Updated Only on Stage Changes
+
+Sleep is monitored continuously throughout the night, producing one classification every 30 seconds — up to 960 records over an eight-hour night. Writing every single classification to the cloud database would generate an impractical volume of data, increase power consumption from repeated network activity, and make historical analysis unnecessarily complex.
+
+Instead, the Station uses a sparse transition log: it records a row to `public.sleep_data` only when the predicted sleep stage differs from the previous one. Because sleep stages are naturally stable — a person typically remains in the same stage for several consecutive minutes — the vast majority of epochs produce no database write at all. The App then reconstructs the full night's hypnogram by interpolating between the recorded transitions, accurately representing the entire night from a small number of events.
 
 ---
 
@@ -282,18 +287,13 @@ stateDiagram-v2
 
     state "Phase 2 — Monitoring Mode" as Central {
         Scanning --> Connecting : Beacon found
-        Connecting --> Connected2 : Connection established
-        Connected2 --> Receiving : Subscribed to data stream
+        Connecting --> Connected-Beacon : Connection established
+        Connected-Beacon --> Receiving : Subscribed to data stream
         Receiving --> Processing : 30 s of data ready
         Processing --> Receiving : Ready for next block
-        Connected2 --> Scanning : Beacon disconnected
+        Connected-Beacon --> Scanning : Beacon disconnected
     }
 ```
-
-### Data Receive Flow
-
-As packets of eye-movement readings arrive wirelessly from the Beacon, the Station assembles them into a complete 30-second block. Once all 1,500 readings have arrived, a flag is set to signal that a full block is ready for analysis. The main processing loop detects this flag and begins the classification pipeline.
-
 ---
 
 ## 9. WiFi and Cloud Integration
@@ -306,7 +306,7 @@ During the initial setup phase, the Station needs to scan for available WiFi net
 sequenceDiagram
     participant App as Mobile App
     participant Station as Neurowake Station
-    participant Cloud as Cloud Database
+    participant Cloud as Supabase (Database)
 
     App->>Station: Request list of nearby WiFi networks
     Station->>Station: Begin scanning in the background
@@ -321,16 +321,16 @@ sequenceDiagram
 
 ### 9.2 Supabase Integration
 
-The Station communicates with Supabase exclusively over HTTPS using `WiFiClientSecure` with `setInsecure()` (certificate pinning is deferred to a future firmware revision). Each database function allocates a `WiFiClientSecure` on the heap, opens an `HTTPClient` within a scoped block, performs the request, closes the `HTTPClient` before the scope ends, then frees the `WiFiClientSecure`. This destruction order is manda Endpoingnt |tory: `HTTPClient` stores a raw pointer to the `WiFiClientSecure` and calls `_client->stop()` in its destructor. Freeing the client before the `HTTPClient` destructor runs corrupts the heap free-list, causing the next `malloc()` to trigger a `LoadProhibited` exception.
+The Station communicates with Supabase over HTTPS. All requests are authenticated using the user's session token, which is managed automatically — the firmware validates the token before each request and renews it silently if it has expired. Each database call opens a secure connection, sends the request, and immediately closes the connection to free memory for other operations.
 
-| Operation | Endpoint | Trigger |
-|---|---|---|
-| Fetch night record | `GET /rest/v1/nights` | Boot / new night detected |
-| Post stage transition | `POST /rest/v1/sleep_data` | Every stage change |
-| Patch final metrics | `PATCH /rest/v1/nights` | Alarm fires |
-| Fetch user age | `GET /rest/v1/user_info` | After night record fetch |
-| Validate token | `GET /auth/v1/user` | On auth, then every 5 min |
-| Refresh token | `POST /auth/v1/token` | On 401 response |
+| Operation | Endpoint | Trigger | Functionality |
+|---|---|---|---|
+| Fetch night record | `GET /rest/v1/nights` | Boot / new night detected | Loads tonight's alarm window and schedule settings so the Station knows when to trigger the alarm |
+| Post stage transition | `POST /rest/v1/sleep_data` | Every sleep stage change | Records each new sleep stage and its timestamp, building the hypnogram that the App displays |
+| Patch final metrics | `PATCH /rest/v1/nights` | Alarm fires | Writes the final session summary — actual wake-up time and aggregated sleep statistics — back to tonight's record |
+| Fetch user age | `GET /rest/v1/user_info` | After night record fetch | Retrieves the user's age, which is used by the smart alarm engine to adjust thresholds |
+| Validate token | `GET /auth/v1/user` | On auth, then every 5 min | Confirms the stored session is still valid before making any database write |
+| Refresh token | `POST /auth/v1/token` | On 401 response | Exchanges the stored refresh token for a new session when the current one has expired |
 
 ---
 
@@ -361,9 +361,9 @@ The user dismisses the alarm by pressing Button 2. This stops playback and relea
 
 ---
 
-## 11. On-Device AI Model
+## 11. On-Device ML Model
 
-The core of Neurowake's sleep classification capability is a machine learning model that runs entirely on the Station's microcontroller — no internet connection is required to classify sleep. This section describes the model, how it was built, and how it integrates into the firmware.
+The core of Neurowake's sleep classification capability is a machine learning model that runs entirely on the Station's microcontroller — no internet connection is required to classify sleep. This section describes the model, how it was built, and how it integrates into the firmware. For the full training pipeline, dataset details, and evaluation results, see the [Model Training Pipeline](../model/README.md).
 
 ### 11.1 What the Model Does
 
@@ -377,13 +377,13 @@ The model is an XGBoost classifier — a type of ensemble model that combines 80
 
 Before the model can make a prediction, the raw eye-movement signal must be transformed into 31 numerical descriptors that capture different aspects of the recording. These fall into five groups:
 
-| Group | What it captures |
-|---|---|
-| **Statistical** | Basic signal properties: average level, spread, minimum, maximum, and distribution shape |
-| **Shape & Distribution** | How the signal's peaks and troughs are distributed — useful for distinguishing REM bursts from slow waves |
-| **Signal Dynamics** | How frequently the signal changes direction or crosses zero — a proxy for eye-movement activity |
-| **Complexity & Fractal** | How irregular and unpredictable the signal is — deep sleep produces very regular patterns; REM is chaotic |
-| **Specialised** | Additional mathematical descriptors sensitive to the specific waveform patterns associated with each sleep stage |
+| Group |
+|---|
+| **Statistical** |
+| **Shape & Distribution** |
+| **Signal Dynamics** |
+| **Complexity & Fractal** |
+| **Specialised** |
 
 ### 11.4 Deployment on the Microcontroller
 
@@ -400,7 +400,7 @@ sequenceDiagram
     participant User as User / App
     participant Station as Neurowake Station
     participant Beacon as Neurowake Beacon
-    participant Cloud as Cloud Database
+    participant Cloud as Supabase (Database)
 
     Note over Station: Power on
     Station->>User: Broadcast Bluetooth signal — ready for setup
@@ -430,7 +430,6 @@ sequenceDiagram
             Station->>Cloud: Save final session summary
             Note over Station: Session complete
         end
-        Station->>Beacon: Send power-saving instruction
     end
 ```
 
