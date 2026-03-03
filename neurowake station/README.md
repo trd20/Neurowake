@@ -15,14 +15,13 @@
 5. [Module Reference](#5-module-reference)
 6. [Sleep Classification Pipeline](#6-sleep-classification-pipeline)
 7. [Smart Alarm Engine](#7-smart-alarm-engine)
-8. [BLE Communication Layer](#8-ble-communication-layer)
+8. [Wireless Communication](#8-wireless-communication)
 9. [WiFi and Cloud Integration](#9-wifi-and-cloud-integration)
 10. [Hardware Interface Subsystem](#10-hardware-interface-subsystem)
-11. [Memory and Stack Architecture](#11-memory-and-stack-architecture)
-12. [State Machine](#12-state-machine)
-13. [Configuration Reference](#13-configuration-reference)
-14. [Build and Flash](#14-build-and-flash)
-15. [Related Documentation](#15-related-documentation)
+11. [On-Device AI Model](#11-on-device-ai-model)
+12. [System Operation Loop](#12-system-operation-loop)
+13. [Additional information](#13-additional-information)
+14. [Related Documentation](#14-related-documentation)
 
 ---
 
@@ -35,37 +34,29 @@ The Station's primary responsibility is to receive raw electrooculography (EOG) 
 ```mermaid
 graph TD
     subgraph Physical["Physical Environment"]
-        Beacon["Neurowake Beacon\nnRF52840 — EOG acquisition"]
-        Station["Neurowake Station\nESP32-S3 — Classification hub"]
+        Beacon["Neurowake Beacon\nWearable eye-movement sensor"]
+        Station["Neurowake Station\nSleep classification hub"]
     end
 
-    subgraph Cloud["Supabase Cloud"]
-        DB[("PostgreSQL\nnights · sleep_data\nuser_info")]
+    subgraph Cloud["Cloud Storage"]
+        DB[("Cloud Database\nSleep records & history")]
     end
 
     subgraph App["Mobile Application"]
-        AppUI["React Native App\nSchedule · Dashboard · History"]
+        AppUI["Neurowake App\nSchedule · Dashboard · History"]
     end
 
-    Beacon -- "BLE GATT\n1500-sample EOG epochs\nevery ~33 s" --> Station
-    Station -- "HTTPS REST\nStage transitions\nFinal metrics" --> DB
-    AppUI -- "HTTPS REST\nSleep schedule\nHypnogram read" --> DB
-    AppUI -- "BLE provisioning\nWiFi credentials\nSupabase JWT" --> Station
+    Beacon -- "Wireless sensor data\nevery 30 seconds" --> Station
+    Station -- "Uploads sleep stages\nand session metrics" --> DB
+    AppUI -- "Reads and writes\nsleep schedule & history" --> DB
+    AppUI -- "Initial setup\nWiFi and account credentials" --> Station
 ```
-
-### Component Responsibilities at a Glance
-
-| Component | Sense | Classify | Decide | Store | Display |
-|---|---|---|---|---|---|
-| **Beacon** | ✅ EOG at 50 Hz | — | — | — | — |
-| **Station** | — | ✅ XGBoost (4-class) | ✅ Alarm engine | ✅ Supabase | ✅ OLED |
-| **App** | — | — | ✅ Schedule | ✅ Supabase | ✅ Dashboard |
 
 ---
 
 ## 2. Hardware Platform
 
-The Station firmware targets the **Seeed Studio XIAO ESP32-S3 (Plus variant)**. The ESP32-S3 is a dual-core Xtensa LX7 microcontroller integrating a 2.4 GHz radio capable of simultaneous BLE and WiFi operation through an ESP-IDF coexistence scheduler.
+The Station firmware targets the **Seeed Studio XIAO ESP32-S3 (Plus variant)**. The ESP32-S3 is a dual-core microcontroller integrating a 2.4 GHz radio capable of simultaneous BLE and WiFi operations.
 
 ### Pin Assignments
 
@@ -80,67 +71,11 @@ The Station firmware targets the **Seeed Studio XIAO ESP32-S3 (Plus variant)**. 
 | SH1107 OLED — SDA | I²C Data | 5 |
 | SH1107 OLED — SCL | I²C Clock | 6 |
 
-### Key Hardware Constraints
-
-The ESP32-S3 shares a single 2.4 GHz RF front-end between BLE and WiFi. During provisioning, both radios operate concurrently under ESP-IDF coexistence in modem-sleep mode. A known hardware limitation of the Seeed XIAO ESP32-S3 causes AUTH_EXPIRE failures during WPA2 authentication at the default TX power of 19.5 dBm; the firmware mitigates this by setting `WIFI_POWER_8_5dBm` immediately after `WiFi.begin()`. Full BLE stack teardown is also required before the initial WiFi connection in some configurations; the firmware handles this with `deinit(false)` to preserve the BT memory pool for subsequent reinitialisation.
-
 ---
 
 ## 3. Architecture
 
-The firmware is structured as a collection of loosely coupled modules, each owning a specific domain of responsibility. No module contains logic that belongs to another — classification does not interact with the database directly, the alarm engine does not drive hardware, and the BLE server does not perform WiFi operations.
-
-```mermaid
-graph LR
-    subgraph main["main.cpp — Orchestrator"]
-        Loop["loop()"]
-    end
-
-    subgraph comm["Communication"]
-        BLEServer["ble_server.cpp\nProvisioning GATT peripheral"]
-        BLEClient["ble_client.cpp\nBeacon GATT central"]
-    end
-
-    subgraph net["Networking"]
-        WiFiMgr["wifi_manager.cpp\nAsync scan & connect"]
-        SupaAuth["supabase_auth.cpp\nJWT session management"]
-        TimeSync["time_sync.cpp\nNTP synchronisation"]
-    end
-
-    subgraph proc["Processing"]
-        Detector["sleep_detector.cpp\nEpoch orchestrator"]
-        Classifier["sleep_stage_classifier.cpp\nXGBoost inference"]
-        FeatExt["feature_extraction.c\n31-feature C library"]
-        AwkMgr["awakening_manager.cpp\n5-step alarm engine"]
-        Metrics["sleep_metrics.cpp\nRuntime accumulators"]
-        SleepDB["sleep_database.cpp\nSupabase HTTPS calls"]
-    end
-
-    subgraph hw["Hardware Interface"]
-        IntCtrl["interface_controller.cpp\nLED · Buttons · OLED · Audio"]
-    end
-
-    subgraph cfg["Core"]
-        Config["config.h\nGlobal state & constants"]
-    end
-
-    Loop --> BLEServer
-    Loop --> BLEClient
-    Loop --> WiFiMgr
-    Loop --> Detector
-    Loop --> IntCtrl
-    Detector --> Classifier
-    Classifier --> FeatExt
-    Detector --> AwkMgr
-    Detector --> Metrics
-    Detector --> SleepDB
-    SupaAuth --> SleepDB
-    BLEServer --> WiFiMgr
-    BLEClient --> Detector
-    Config -.-> proc
-    Config -.-> comm
-    Config -.-> net
-```
+The firmware is structured as in different modular files, each with a specific responsibility wihtin the overall system. No module contains logic that belongs to another, classification does not interact with the database directly, the alarm engine does not drive hardware, and the BLE server does not perform WiFi operations.
 
 ### Directory Structure
 
@@ -191,112 +126,79 @@ neurowake station/
 
 ## 4. Firmware Phases
 
-Each boot progresses through two sequential phases. There is no NVM fast-path: provisioning occurs on every boot, ensuring the device always accepts fresh credentials.
+Each boot progresses through two sequential phases, phase 1 for provisioning the station with the necessary credentials and pahse 2 for establishing connection with the beacon and operating the main cycle of the system.
 
 ```mermaid
 sequenceDiagram
     participant App as Mobile App
-    participant Station as Station (BLE Server)
-    participant Supabase as Supabase
+    participant Station as Neurowake Station
+    participant Cloud as Cloud Database
     participant Beacon as Neurowake Beacon
 
-    Note over Station: PHASE 1 — Provisioning
+    Note over Station: PHASE 1 — Setup and Credential Configuration
 
-    Station->>Station: initBLE() — start GATT peripheral
-    App->>Station: BLE connect
-    App->>Station: CMD_SCAN_WIFI
-    Station-->>App: WiFi network list (JSON notify)
-    App->>Station: WiFi credentials (SSID + password)
-    App->>Station: CMD_CONNECT
-    Station->>Station: requestWiFiConnect()
-    Station-->>App: STATUS_WIFI_CONNECTED
-    App->>Station: Supabase JWT session (access + refresh tokens)
-    Station->>Supabase: GET /auth/v1/user — validate token
-    Station-->>App: STATUS_AUTH_SUCCESS
-    Station->>Supabase: testDatabaseConnection()
+    Station->>Station: Begin broadcasting for app connection
+    App->>Station: App connects over Bluetooth
+    App->>Station: Request nearby WiFi networks
+    Station-->>App: Send list of available networks
+    App->>Station: User selects network and enters password
+    App->>Station: Connect to WiFi
+    Station->>Station: Joins the home WiFi network
+    Station-->>App: WiFi connected
+    App->>Station: Send user account credentials
+    Station->>Cloud: Verify user account is valid
+    Station-->>App: Account verified, setup complete
+    Station->>Cloud: Confirm cloud connection is working
 
-    Note over Station: PHASE 2 — Beacon Communication
+    Note over Station: PHASE 2 — Sleep Monitoring
 
-    Station->>Station: transitionToBeaconMode()
-    Station->>Station: BLEDevice::deinit(false) → reinit as central
-    Station->>Station: syncTime() — NTP
+    Station->>Station: Switch from setup mode to monitoring mode
+    Station->>Station: Sync accurate time from the internet
 
-    loop Every ~33 seconds throughout the night
-        Station->>Beacon: BLE scan → connect → GATT subscribe
-        Beacon-->>Station: 1500-sample EOG epoch (BLE notifications)
-        Station->>Station: classifySleepStage()
-        Station->>Station: shouldTriggerAlarm()
-        Station->>Supabase: POST sleep_data (stage transition)
-        Station->>Beacon: sendBeaconSleepCommand(duration)
+    loop Every 30 seconds throughout the night
+        Station->>Beacon: Find and connect to the Beacon
+        Beacon-->>Station: Send 30 seconds of eye-movement readings
+        Station->>Station: Classify current sleep stage
+        Station->>Station: Check whether to trigger the alarm
+        Station->>Cloud: Record any sleep stage change
+        Station->>Beacon: Tell Beacon when to sleep to save battery
     end
 
-    Station->>Supabase: PATCH nights (final metrics)
-    Station->>Station: playAlarm()
+    Station->>Cloud: Save final sleep session summary
+    Station->>Station: Trigger alarm
 ```
 
 ### Phase Transition
 
-The transition from Phase 1 to Phase 2 is performed by `transitionToBeaconMode()` in `main.cpp`. This function:
-
-1. Stops BLE advertising and tears down the provisioning GATT server with `BLEDevice::deinit(false)`. The `false` argument is critical — `deinit(true)` permanently releases the BT memory pool to the system heap via `esp_bt_controller_mem_release()`, preventing any subsequent `init()` call from succeeding.
-2. Reinitialises the BLE stack as a GATT central (`BLEDevice::init()`) with MTU matched to the Beacon's `requestMtuExchange(247)`.
-3. Calls `syncTime()` to obtain a NTP-synchronised wall clock, which is required by the awakening window comparisons in the alarm engine.
-4. Transitions the state machine to `STATE_SCANNING_BEACON`.
+Once setup is complete, the Station switches from serving the app to actively monitoring sleep. It stops being a Bluetooth accessory for the app, reinitialises its Bluetooth radio as a client that can connect to the Beacon, and synchronises the internal clock with an internet time server — a prerequisite for the smart alarm window comparisons. The system then begins scanning for the Beacon and enters the monitoring loop.
 
 ---
 
 ## 5. Module Reference
 
-### 5.1 `core/config.h`
+### 5.1 Central Configuration
 
-The single source of truth for all compile-time constants, BLE UUIDs, hardware pin assignments, the `ProvisioningState` enum, and `extern` declarations for all global state shared across modules. Any value that two or more modules need to agree on lives here.
+All shared settings — hardware pin numbers, Bluetooth identifiers, system-wide constants, and the state definitions used across the firmware — are declared in a single configuration file. Any value that two or more modules need to agree on lives there, ensuring consistency across the whole system.
 
-### 5.2 `communication/ble_server.cpp`
+### 5.2 Bluetooth Setup Server
 
-GATT peripheral used during Phase 1. Exposes five BLE characteristics:
+During Phase 1, the Station acts as a Bluetooth accessory that the mobile app can connect to. Through this connection, the app delivers the home WiFi network credentials and the user's account session. The Station uses this information to join the network and authenticate with the cloud database.
 
-| Characteristic | UUID suffix | Properties | Purpose |
-|---|---|---|---|
-| Command | `...26a8` | Write | Control messages from the app (`SCAN_WIFI`, `CONNECT`, etc.) |
-| WiFi List | `...26a9` | Read + Notify | JSON array of scanned networks |
-| Credentials | `...26aa` | Write | SSID and password JSON |
-| Session | `...26ab` | Write | Supabase JWT (access token, refresh token, user ID) |
-| Status | `...26ac` | Read + Notify | JSON status notifications to the app |
+### 5.3 Bluetooth Beacon Client
 
-All BLE callbacks execute on the `BTC_TASK` stack (~3 KB on ESP32-S3). Callbacks never perform HTTPS requests, JSON parsing above minimal size, or blocking calls. Instead, they set boolean flags (`shouldScanWiFi`, `shouldAuthenticate`, etc.) that `loop()` handles from the main stack context. Status notifications are similarly deferred via `queueStatusNotification()` / `processPendingNotifications()` to prevent stack overflow.
+During Phase 2, the Station switches to acting as a Bluetooth client that seeks out and connects to the Beacon. Once connected, it subscribes to receive a continuous stream of eye-movement readings. Several specific compatibility measures are applied internally to ensure a reliable connection between the two different hardware platforms.
 
-### 5.3 `communication/ble_client.cpp`
+### 5.4 WiFi Manager
 
-GATT central used during Phase 2. `connectToBeacon()` is a sequential blocking function that performs: ESP whitelist clear → BLE scan → client creation → ACL connection → parameter settlement delay → GATT cache flush → service/characteristic discovery → CCCD write for notifications.
+All WiFi operations — scanning for available networks and connecting to one — run without blocking the rest of the system. This allows the Station to remain responsive to the app over Bluetooth while simultaneously managing the WiFi connection in the background.
 
-Three ESP32 / nRF52840 interoperability workarounds are applied; removing any one of them breaks the connection:
+### 5.5 Account Authentication
 
-**Workaround 1 — `esp_ble_gap_clear_whitelist()`:** The nRF52840 SoftDevice sends a Service Changed INDICATION to known peers. Bluedroid acknowledges it with `WRITE_NO_RSP` (type 0x02) instead of the correct `ATT_HANDLE_VALUE_CONFIRMATION` (opcode 0x1E), which the Beacon rejects, dropping the link. Clearing the whitelist makes the Station appear as an unknown peer, preventing the indication.
+The Station validates the user's account credentials against the cloud before each data upload. If the credentials have expired, it automatically renews them. This check runs periodically in the background so that cloud communication is always ready without interrupting the monitoring loop.
 
-**Workaround 2 — `esp_ble_gattc_cache_refresh()`:** Forces a live ATT discovery rather than using cached attribute handles from prior connections, preventing wrong-handle ATT requests on reconnection.
+### 5.6 Sleep Processing Orchestrator
 
-**Workaround 3 — Manual CCCD write:** arduino-esp32's automatic CCCD write via `registerForNotify(callback, true)` fails on Bluefruit peripherals. The CCCD is written manually via `esp_ble_gattc_write_char_descr()` using the Bluefruit convention that the CCCD handle is always `(value_handle + 1)`.
-
-### 5.4 `networking/wifi_manager.cpp`
-
-Fully asynchronous. `requestWiFiScan()` initiates a non-blocking scan (`WiFi.scanNetworks(true, ...)`); results are polled in `wifiLoop()` via `WiFi.scanComplete()`. `requestWiFiConnect()` calls `WiFi.begin()` and polls `WiFi.status()` in `wifiLoop()` with a 60-second timeout. The TX power is reduced to `WIFI_POWER_8_5dBm` after `WiFi.begin()` to work around the Seeed XIAO ESP32-S3 RF overdriving issue during WPA2 authentication.
-
-### 5.5 `networking/supabase_auth.cpp`
-
-Validates the provisioned Supabase JWT by calling `GET /auth/v1/user`. If validation returns HTTP 401, `refreshAccessToken()` attempts token renewal via `POST /auth/v1/token?grant_type=refresh_token`. `ensureValidToken()` wraps both operations with a 5-minute re-check interval, making it safe to call before every HTTPS request without rate-limiting the Supabase Auth endpoint.
-
-### 5.6 `processing/sleep_detector.cpp`
-
-The epoch pipeline orchestrator. `processECGData()` is the sole entry point, called from `loop()` when `epochReady` is set by the BLE notification callback. It:
-
-1. Fetches the night record if `currentNightId == 0`.
-2. Calls `classifySleepStage()` with the raw `ecgDataBuffer`.
-3. Calls `updateStageDuration()` to accumulate 30 seconds into the correct counter.
-4. Detects stage changes; on change, resets `stageEntryTime = millis()`, posts to Supabase, and tracks awakenings.
-5. Updates latency trackers and recomputes sleep efficiency.
-6. Evaluates the smart alarm via `shouldTriggerAlarm()`.
-7. Sends a power-management command to the Beacon.
-8. Resets `ecgBufferIndex` and updates the OLED display.
+This is the central coordinator of the monitoring pipeline. Each time a complete 30-second block of eye-movement data arrives from the Beacon, this module drives the full analysis sequence: classifying the sleep stage, updating the running session totals, detecting any stage change, evaluating the smart alarm, and refreshing the on-screen display.
 
 ---
 
@@ -306,24 +208,24 @@ Each 30-second epoch from the Beacon is processed through a deterministic pipeli
 
 ```mermaid
 flowchart TD
-    A["BLE Notification Callback\nAccumulates uint16_t samples\ninto ecgDataBuffer[1500]"] -->|epochReady = true| B
+    A["Eye-movement readings arrive\nwirelessly from the Beacon\n(1,500 data points per 30 s)"] -->|Data collection complete| B
 
-    B["loop() detects epochReady\nHeap check ≥ 50 KB\nCalls processECGData()"] --> C
+    B["System detects the data block is ready\nand begins the analysis"] --> C
 
-    C["sleep_stage_classifier.cpp\nmalloc ~12 KB double buffer\nConvert uint16_t → double"] --> D
+    C["Readings are converted into\na format suitable for analysis"] --> D
 
-    D["feature_extraction.c\nextractFeatures(data, 1500, features)\n31 time-domain & complexity features"] --> E
+    D["31 signal characteristics are extracted\nfrom the eye-movement recording\ne.g. movement frequency, signal complexity"] --> E
 
-    E["xgboost_predict_class(featuresFloat)\nOn-device XGBoost inference\nReturns class 0–3"] --> F
+    E["The on-device AI model analyses\nthe 31 characteristics and predicts\nthe current sleep stage"] --> F
 
-    F{Map class to SleepStage}
-    F -->|0| G[STAGE_AWAKE]
-    F -->|1| H[STAGE_LIGHT_SLEEP]
-    F -->|2| I[STAGE_DEEP_SLEEP]
-    F -->|3| J[STAGE_REM]
-    F -->|other| K[STAGE_UNKNOWN]
+    F{Which sleep stage?}
+    F -->|0| G[Awake]
+    F -->|1| H[Light Sleep]
+    F -->|2| I[Deep Sleep]
+    F -->|3| J[REM Sleep]
+    F -->|unrecognised| K[Unknown]
 
-    G & H & I & J --> L["sleep_detector.cpp\nMetric accumulation\nStage-change detection\nDB logging"]
+    G & H & I & J --> L["Session totals updated\nStage change recorded if different\nAlarm evaluated"]
     K --> L
 ```
 
@@ -339,160 +241,98 @@ flowchart TD
 | **Complexity & Fractal** | Katz Fractal Dimension, Log Energy Entropy, Mean TEO |
 | **Specialised** | Log Detector, V-Order (v=3), V-Order (v=4), Autocorrelation (Lag 1), MAS, Mobility, Complexity |
 
-Each feature captures a physiologically meaningful dimension of the EOG signal. Slow Rolling Eye Movements (SREMs) at 0.1–0.5 Hz, which characterise N1 onset, produce high Autocorrelation at lag-1 and low ZRC. Rapid saccadic bursts of REM sleep produce elevated ZRC and variance. The high-amplitude slow waves of N3/SWS yield low Waveform Length and distinctive kurtosis profiles. The XGBoost model was trained on Neurowake Beacon data validated against Sleep2 (NUKKUA) ground-truth polysomnography labels.
 
-### 6.2 Memory Allocation Strategy
+### 6.2 Memory Management During Classification
 
-The type-conversion buffer (~12 KB for 1,500 `double` samples) is heap-allocated inside `classifySleepStage()` and freed immediately after `extractFeatures()` returns. Placing it on the FreeRTOS task stack would silently overflow it: the BLE stack alone consumes ~25 KB, and the ML processing arrays add ~15 KB, totalling approximately 40 KB against a stack configured to 65 KB. The heap allocation avoids this and also avoids leaving a 12 KB allocation live across the entire inference operation.
+Converting 1,500 readings into the high-precision format required for analysis requires roughly 12 KB of temporary memory. Rather than reserving this space permanently, the system allocates it only for the brief moment it is needed and releases it immediately afterwards. This matters because the microcontroller juggles multiple tasks simultaneously — wireless communication alone occupies a substantial portion of available memory — so keeping temporary allocations short-lived prevents the system from running out of space mid-operation.
 
 ---
 
 ## 7. Smart Alarm Engine
 
-The `shouldTriggerAlarm()` function in `awakening_manager.cpp` implements a five-step sequential decision engine. Steps are evaluated in strict order: any failing gate immediately returns `false`, and no subsequent step is reached. This architecture ensures the hard safety deadline (Step 0) can never be suppressed by downstream quality conditions.
+The heart of the Neurowake system is a five-step decision algorithm that runs after every 30-second sleep classification to determine whether conditions are right to trigger the alarm. Rather than waking the user at a fixed time, it seeks the optimal moment within the user's chosen wake-up window — preferring light sleep for a gentler, more alert awakening, while guaranteeing the alarm fires no later than the user's hard deadline regardless of sleep stage.
 
-For the complete medical justification and literature citations for every threshold and stage preference implemented here, see the [Smart Alarm Research Justification](../neurowake_alarm_justification.docx).
-
-```mermaid
-flowchart TD
-    Start(["shouldTriggerAlarm(stage, deepSleepSeconds)\nCalled after every epoch classification"]) --> S0
-
-    S0{"STEP 0\ngetMinsUntilDeadline() ≤ 0?"}
-    S0 -->|Yes — hard deadline| FIRE["🔔 return true\nAlarm fires unconditionally"]
-    S0 -->|No| S1
-
-    S1{"STEP 1\nisInAwakeningWindow()?"}
-    S1 -->|No — outside window| WAIT["return false\nWait for window to open"]
-    S1 -->|Yes| S2
-
-    S2{"STEP 2\ntotalSleepMin ≥ 240?\n(4-hour minimum guard)"}
-    S2 -->|No — insufficient sleep| WAIT2["return false\nInsufficient total sleep"]
-    S2 -->|Yes| S3
-
-    S3{"STEP 3\ndeepPercent > 30% AND\ndeepSleepSeconds < 3600?"}
-    S3 -->|Yes — SWS rebound active| WAIT3["return false\nAllow SWS rebound to complete"]
-    S3 -->|No| S4
-
-    S4["STEP 4\nminLightDur = getMinLightDuration(userAge)\nage < 30 → 3 min\n30–60 → 5 min\n> 60 → 3 min"]
-
-    S4 --> S5
-
-    S5{STEP 5\nStage?}
-
-    S5 -->|LIGHT_SLEEP| LS{"timeInStage ≥ minLightDur?"}
-    S5 -->|AWAKE| WK{"timeInStage ≥ 2 min?"}
-    S5 -->|REM| RM{"minsLeft ≤ 10 AND\ntimeInStage ≥ 5 min?"}
-    S5 -->|DEEP_SLEEP| AVOID["return false\nHard avoidance — never trigger\nexcept via Step 0"]
-
-    LS -->|Yes| FIRE
-    LS -->|No| WAIT4["return false\nConfirm light sleep duration"]
-    WK -->|Yes| FIRE
-    WK -->|No| WAIT5["return false\nMay be micro-awakening"]
-    RM -->|Yes| FIRE
-    RM -->|No| WAIT6["return false\nWait for better stage or deadline"]
-```
-
-### Stage Preference Summary
-
-| Rank | Stage | PREF Score | Inertia Duration | Condition |
-|---|---|---|---|---|
-| 1 | Light Sleep (N1/N2) | 9.5 | 1–3 min | `timeInStage ≥ minLightDur` (age-adjusted) |
-| 2 | Wake | 8.0 | 0 min | `timeInStage ≥ 2 min` (exclude micro-arousals) |
-| 3 | REM | 5.5 | 5–15 min | `minsLeft ≤ 10` AND `timeInStage ≥ 5 min` |
-| 4 | Deep Sleep (N3/SWS) | 1.5 | 20–60 min | **Never** (Step 0 only) |
-
-### Stage Entry Timing
-
-Step 5 requires `timeInStageMin`: the continuous duration in the current stage. This is derived from `stageEntryTime`, which is set to `millis()` on every detected stage change in `sleep_detector.cpp`. `millis()` is used rather than the NTP wall clock for three reasons: it is always available regardless of NTP status; it is monotonically increasing and cannot be affected by clock adjustments; and integer subtraction on `uint32_t` millisecond values is computationally trivial on the ESP32-S3.
+For the complete research justification, sleep-stage physiology, and peer-reviewed literature citations behind every decision threshold, see the [Smart Alarm Research Justification](src/processing/README.md).
 
 ---
 
-## 8. BLE Communication Layer
+## 8. Wireless Communication
 
-The Station operates the BLE radio in two distinct modes across the firmware lifecycle, never simultaneously.
+The Station uses its Bluetooth radio in two distinct modes across its lifetime, never simultaneously. During setup it acts as a Bluetooth accessory that the app connects to. Once monitoring begins, it switches to being a client that actively seeks and connects to the Beacon.
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Peripheral : Boot — initBLE()
-    
-    state "Phase 1: GATT Peripheral (Provisioning)" as Peripheral {
+    [*] --> Peripheral : Power on
+
+    state "Phase 1 — Setup Mode" as Peripheral {
         Advertising --> Connected : App connects
-        Connected --> Advertising : App disconnects (not complete)
-        Connected --> Complete : Auth success
+        Connected --> Advertising : App disconnects before finishing
+        Connected --> Complete : Setup complete
     }
 
-    Complete --> Transition : transitionToBeaconMode()
+    Complete --> Transition : Switch to monitoring mode
 
     state "Transition" as Transition {
-        [*] --> Deinit : deinit(false)
-        Deinit --> Reinit : BLEDevice::init() as central
+        [*] --> Deinit : Stop setup Bluetooth
+        Deinit --> Reinit : Restart as Beacon client
         Reinit --> [*]
     }
 
-    Transition --> Central : syncTime() complete
+    Transition --> Central : Clock synchronised
 
-    state "Phase 2: GATT Central (Beacon)" as Central {
+    state "Phase 2 — Monitoring Mode" as Central {
         Scanning --> Connecting : Beacon found
-        Connecting --> Connected2 : ACL link established
-        Connected2 --> Receiving : GATT subscribed
-        Receiving --> Processing : epochReady = true
-        Processing --> Receiving : ecgBufferIndex = 0
-        Connected2 --> Scanning : Beacon disconnects
+        Connecting --> Connected2 : Connection established
+        Connected2 --> Receiving : Subscribed to data stream
+        Receiving --> Processing : 30 s of data ready
+        Processing --> Receiving : Ready for next block
+        Connected2 --> Scanning : Beacon disconnected
     }
 ```
 
-### BLE Epoch Receive Flow
+### Data Receive Flow
 
-The BLE notification callback `beaconNotifyCallback()` runs on `BTC_TASK` and accumulates `uint16_t` samples from successive notification packets into `ecgDataBuffer[]`. The buffer index `ecgBufferIndex` is a `volatile uint16_t` shared between the callback and `loop()`. When `ecgBufferIndex` reaches `ECG_BUFFER_SIZE` (1,500), the callback sets `epochReady = true` without calling any allocating or blocking functions. `loop()` detects this flag, performs a heap check, and calls `processECGData()` from the main stack context where the 12 KB feature extraction buffer is safe to allocate.
+As packets of eye-movement readings arrive wirelessly from the Beacon, the Station assembles them into a complete 30-second block. Once all 1,500 readings have arrived, a flag is set to signal that a full block is ready for analysis. The main processing loop detects this flag and begins the classification pipeline.
 
 ---
 
 ## 9. WiFi and Cloud Integration
 
-### 9.1 Async WiFi Architecture
+### 9.1 WiFi Setup Flow
 
-All WiFi operations are non-blocking to prevent starving the BLE stack during the shared-radio provisioning phase. `wifiLoop()` is called on every `loop()` iteration and polls `WiFi.scanComplete()` or `WiFi.status()` as appropriate.
+During the initial setup phase, the Station needs to scan for available WiFi networks and connect to the one chosen by the user — all while remaining connected to the mobile app over Bluetooth. To avoid interrupting the Bluetooth link, WiFi operations run in the background and are checked for completion on each pass of the main loop rather than waiting for them to finish.
 
 ```mermaid
 sequenceDiagram
-    participant App
-    participant BLEServer as BLE Server (callback)
-    participant Flags as Shared Flags
-    participant WiFiMgr as wifiLoop()
-    participant Supabase
+    participant App as Mobile App
+    participant Station as Neurowake Station
+    participant Cloud as Cloud Database
 
-    App->>BLEServer: CMD_SCAN_WIFI
-    BLEServer->>Flags: shouldScanWiFi = true
-    Note over Flags: Returns from callback immediately
-    
-    Flags->>WiFiMgr: loop() detects flag
-    WiFiMgr->>WiFiMgr: WiFi.scanNetworks(async=true)
-    
-    loop Until scan complete
-        WiFiMgr->>WiFiMgr: WiFi.scanComplete() → RUNNING
-    end
-    
-    WiFiMgr->>BLEServer: sendWiFiListViaBLE(json)
-    App->>BLEServer: Credentials + CMD_CONNECT
-    BLEServer->>Flags: shouldConnectWiFi = true
-    Flags->>WiFiMgr: WiFi.begin(ssid, pass)
-    WiFiMgr->>WiFiMgr: Poll WiFi.status() each loop()
-    WiFiMgr->>Supabase: (after WL_CONNECTED)
-    WiFiMgr->>BLEServer: sendStatusViaBLE(WIFI_CONNECTED)
+    App->>Station: Request list of nearby WiFi networks
+    Station->>Station: Begin scanning in the background
+    Station-->>App: Return list of available networks
+    App->>Station: Send chosen network and password
+    App->>Station: Connect to WiFi
+    Station->>Station: Attempt to join the network
+    Station-->>App: Successfully connected to WiFi
+    Station->>Cloud: Confirm cloud connection is reachable
+    Station-->>App: Setup complete
 ```
 
-### 9.2 Supabase Integration
+### 9.2 Cloud Database Integration
 
-The Station communicates with Supabase exclusively over HTTPS using `WiFiClientSecure` with `setInsecure()` (certificate pinning is deferred to a future firmware revision). Each database function allocates a `WiFiClientSecure` on the heap, opens an `HTTPClient` within a scoped block, performs the request, closes the `HTTPClient` before the scope ends, then frees the `WiFiClientSecure`. This destruction order is mandatory: `HTTPClient` stores a raw pointer to the `WiFiClientSecure` and calls `_client->stop()` in its destructor. Freeing the client before the `HTTPClient` destructor runs corrupts the heap free-list, causing the next `malloc()` to trigger a `LoadProhibited` exception.
+All communication with the cloud database happens over a secure encrypted connection. Every request is preceded by a credential check to ensure the user's session is still valid, and the session is silently renewed in the background if it has expired.
 
-| Operation | Endpoint | Trigger |
-|---|---|---|
-| Fetch night record | `GET /rest/v1/nights` | Boot / new night detected |
-| Post stage transition | `POST /rest/v1/sleep_data` | Every stage change |
-| Patch final metrics | `PATCH /rest/v1/nights` | Alarm fires |
-| Fetch user age | `GET /rest/v1/user_info` | After night record fetch |
-| Validate token | `GET /auth/v1/user` | On auth, then every 5 min |
-| Refresh token | `POST /auth/v1/token` | On 401 response |
+The Station interacts with the cloud for six distinct purposes:
+
+| Purpose | When it happens |
+|---|---|
+| **Load tonight's schedule** — reads the user's target wake-up time and alarm window set in the app | At startup and when a new night is detected |
+| **Record a stage change** — logs the new sleep stage and timestamp to build the nightly hypnogram | Every time the classified stage changes |
+| **Save the final session summary** — writes total sleep time, stage breakdown, and actual wake-up time | When the alarm is triggered at the end of the night |
+| **Fetch the user's age** — used by the alarm engine to apply age-appropriate thresholds | Once per session, after loading the night record |
+| **Verify account credentials** — confirms the user's session token is still valid | At startup, then every 5 minutes |
+| **Renew account credentials** — automatically refreshes an expired session token | Whenever the cloud rejects a request due to an expired session |
 
 ---
 
@@ -515,89 +355,90 @@ The display is driven over I²C at address `0x3C`. `initDisplay()` performs an I
 
 During Phase 1, `showProvisioningStatus()` renders a two-line status screen updated at each major provisioning step. During Phase 2, `showSleepStatus()` renders the current sleep stage, efficiency percentage, accumulated session duration, and epoch count after each classification.
 
-### 10.3 Audio Alarm (MAX98357A + ESP8266Audio)
+### 10.3 Audio Alarm
 
-The alarm is driven through an I²S interface to the MAX98357A class-D amplifier. `playAlarm()` instantiates `AudioFileSourcePROGMEM`, `AudioGeneratorRTTTL`, and `AudioOutputI2S` objects on the heap, begins playback, and sets `isAlarmPlaying`. `updateAudioLoop()` pumps the audio generator each `loop()` iteration. `stopAlarm()` destroys all three objects in reverse order and releases the I²S peripheral, allowing the same resources to be reinitialised cleanly on the next alarm cycle.
+The alarm tone is produced by a small audio amplifier connected to the Station's microcontroller via a digital audio interface. When the alarm engine decides it is time to wake the user, the system begins playing the alarm melody and continues until dismissed. Each loop iteration advances the audio playback by a small step, keeping it smooth without blocking other tasks.
 
-Button 2 calls `stopAlarm()` during an active alarm — this is the primary user-facing alarm dismiss mechanism.
-
----
-
-## 11. Memory and Stack Architecture
-
-The ESP32-S3 loop task stack is configured to 65,536 bytes via `CONFIG_ARDUINO_LOOP_STACK_SIZE=65536`. This is necessary because the `processECGData()` call chain places several large allocations on the stack and heap simultaneously:
-
-| Allocation | Location | Size |
-|---|---|---|
-| BLE stack (Bluedroid) | System heap | ~25 KB |
-| `ecgDataBuffer[1500]` (uint16_t) | BSS (global) | 3 KB |
-| `ecgDataDouble` (double conversion) | Heap (freed after features) | ~12 KB |
-| `features[31]` (double) | Stack | ~248 B |
-| `featuresFloat[31]` (float) | Stack | ~124 B |
-| XGBoost inference workspace | Heap (model-managed) | variable |
-
-The 65 KB stack provides headroom above the ~40 KB minimum required for BLE + ML processing, with a safety margin for recursive ISR frames and FreeRTOS context switches.
-
-The `i2c_slave_stub.c` provides a no-op implementation of `i2c_ll_slave_init()`, which the ESP32-S3 Arduino core linker expects but which is unused in this project (the I²C peripheral is used only in master mode for the OLED).
+The user dismisses the alarm by pressing Button 2. This stops playback and releases the audio hardware cleanly, ready for the next alarm cycle if needed.
 
 ---
 
-## 12. State Machine
+## 11. On-Device AI Model
 
-The `ProvisioningState` enum drives LED behaviour, display content, and the main loop's routing logic.
+The core of Neurowake's sleep classification capability is a machine learning model that runs entirely on the Station's microcontroller — no internet connection is required to classify sleep. This section describes the model, how it was built, and how it integrates into the firmware.
+
+### 11.1 What the Model Does
+
+Every 30 seconds, the model receives 31 numerical characteristics extracted from the latest eye-movement recording and outputs one of four sleep stage predictions: Awake, Light Sleep, Deep Sleep, or REM. This prediction drives both the running session statistics and the smart alarm decision.
+
+### 11.2 How the Model Was Built
+
+The model is an XGBoost classifier — a type of ensemble model that combines 800 individual decision trees, each contributing a vote toward the final prediction. It was trained on eye-movement recordings collected across multiple nights using the Neurowake Beacon, with each 30-second segment manually labelled against a ground-truth reference sleep monitor. Cohen's Kappa was used as the training scoring metric rather than plain accuracy, because sleep stage data is naturally imbalanced — most of any night is spent in light or deep sleep — and Kappa accounts for this by measuring agreement beyond chance.
+
+### 11.3 The 31 Signal Characteristics
+
+Before the model can make a prediction, the raw eye-movement signal must be transformed into 31 numerical descriptors that capture different aspects of the recording. These fall into five groups:
+
+| Group | What it captures |
+|---|---|
+| **Statistical** | Basic signal properties: average level, spread, minimum, maximum, and distribution shape |
+| **Shape & Distribution** | How the signal's peaks and troughs are distributed — useful for distinguishing REM bursts from slow waves |
+| **Signal Dynamics** | How frequently the signal changes direction or crosses zero — a proxy for eye-movement activity |
+| **Complexity & Fractal** | How irregular and unpredictable the signal is — deep sleep produces very regular patterns; REM is chaotic |
+| **Specialised** | Additional mathematical descriptors sensitive to the specific waveform patterns associated with each sleep stage |
+
+### 11.4 Deployment on the Microcontroller
+
+To run on the Station without requiring an operating system or internet access, the trained model is exported as a self-contained C header file (`xgboost_model.h`). This file encodes all 800 decision trees as compiled code that the microcontroller can execute directly. The feature extraction library that computes the 31 characteristics is also written in C and runs natively on the hardware, with no external dependencies.
+
+---
+
+## 12. System Operation Loop
+
+The following diagram shows the full sequence of events from the moment the Station is powered on through to the end of a sleep session. The two phases — initial setup and continuous monitoring — are shown together to illustrate how the system transitions between them and repeats the monitoring cycle throughout the night.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> STATE_IDLE : setup()
-    STATE_IDLE --> STATE_BLE_ADVERTISING : initBLE()
-    STATE_BLE_ADVERTISING --> STATE_BLE_CONNECTED : App connects
-    STATE_BLE_CONNECTED --> STATE_SCANNING_WIFI : SCAN_WIFI command
-    STATE_SCANNING_WIFI --> STATE_WAITING_CREDENTIALS : Scan complete
-    STATE_WAITING_CREDENTIALS --> STATE_CONNECTING_WIFI : Credentials received + CONNECT
-    STATE_CONNECTING_WIFI --> STATE_WAITING_SESSION : WL_CONNECTED
-    STATE_CONNECTING_WIFI --> STATE_WAITING_CREDENTIALS : Timeout / failure
-    STATE_WAITING_SESSION --> STATE_AUTHENTICATING : Session JWT received
-    STATE_AUTHENTICATING --> STATE_COMPLETE : Token valid
-    STATE_AUTHENTICATING --> STATE_WAITING_SESSION : Auth failed
-    STATE_COMPLETE --> STATE_SCANNING_BEACON : transitionToBeaconMode()
-    STATE_SCANNING_BEACON --> STATE_CONNECTING_BEACON : Beacon found
-    STATE_CONNECTING_BEACON --> STATE_DISCOVERING_SERVICES : ACL link up
-    STATE_DISCOVERING_SERVICES --> STATE_RECEIVING_DATA : GATT subscribed
-    STATE_RECEIVING_DATA --> STATE_PROCESSING_DATA : epochReady
-    STATE_PROCESSING_DATA --> STATE_SENDING_COMMAND : Classification done
-    STATE_SENDING_COMMAND --> STATE_OPERATIONAL : Command sent
-    STATE_OPERATIONAL --> STATE_RECEIVING_DATA : Next epoch
-    STATE_OPERATIONAL --> STATE_SCANNING_BEACON : Beacon disconnects
+sequenceDiagram
+    participant User as User / App
+    participant Station as Neurowake Station
+    participant Beacon as Neurowake Beacon
+    participant Cloud as Cloud Database
+
+    Note over Station: Power on
+    Station->>User: Broadcast Bluetooth signal — ready for setup
+    User->>Station: Open app and connect over Bluetooth
+    User->>Station: Choose WiFi network and enter password
+    Station->>Station: Connect to home WiFi
+    User->>Station: Confirm account credentials
+    Station->>Cloud: Verify account and load tonight's schedule
+    Station-->>User: Setup complete — ready to monitor
+
+    Note over Station: Switch to monitoring mode
+    Station->>Station: Sync accurate time from the internet
+    Station->>Beacon: Scan and connect to the Beacon
+
+    loop Repeat every 30 seconds throughout the night
+        Beacon->>Station: Send 30 seconds of eye-movement readings
+        Station->>Station: Extract 31 signal characteristics
+        Station->>Station: AI model predicts sleep stage
+        Station->>Station: Update session totals
+        alt Stage has changed
+            Station->>Cloud: Record stage transition
+        end
+        Station->>Station: Evaluate smart alarm conditions
+        alt Alarm conditions met
+            Station->>User: Trigger alarm
+            User->>Station: Dismiss alarm
+            Station->>Cloud: Save final session summary
+            Note over Station: Session complete
+        end
+        Station->>Beacon: Send power-saving instruction
+    end
 ```
 
 ---
 
-## 13. Configuration Reference
-
-### Compile-Time Constants (`config.h` / `ble_client.h`)
-
-| Constant | Value | Description |
-|---|---|---|
-| `ECG_BUFFER_SIZE` | 1500 | Samples per 30-second epoch (50 Hz × 30 s). Must match Beacon `SAMPLE_COUNT`. |
-| `BLE_DEVICE_NAME` | `"Neurowake-Station"` | BLE GAP device name for advertising |
-| `WIFI_CONNECT_TIMEOUT_MS` | 60000 | WPA2 handshake timeout (modem-sleep coexistence slows the exchange) |
-| `MAX_NETWORKS` | 20 | Maximum unique SSIDs stored from a single scan |
-| `BUTTON_DEBOUNCE_DELAY` | 200 ms | Minimum interval between registered button presses |
-
-### Alarm Engine Constants (`awakening_manager.h`)
-
-| Constant | Value | Source |
-|---|---|---|
-| `MIN_TOTAL_SLEEP_MIN` | 240 min | Dinges et al. (1997) — 4-hour cognitive impairment threshold |
-| `MIN_SWS_BEFORE_SMART_WAKE` | 3600 s | Dijk (1995) — SWS rebound duration |
-| `DEEP_DOMINANT_THRESHOLD` | 30 % | Berry et al. (2017) — AASM normative SWS ceiling |
-| `REM_FALLBACK_MARGIN_MIN` | 10 min | Carskadon & Rechtschaffen (2005) — REM inertia dissipation |
-| `MIN_WAKE_DURATION_MIN` | 2 min | Ogilvie (2001) — micro-awakening self-resolution window |
-| `MIN_REM_DURATION_MIN` | 5 min | Ferrara et al. (2006) — peak REM inertia interval |
-
----
-
-## 14. Build and Flash
+## 13. Additional information
 
 The project uses PlatformIO with the `seeed_xiao_esp32s3` environment.
 
@@ -632,19 +473,13 @@ build_flags  =
 | `bblanchon/ArduinoJson` | ^7.0.0 | BLE payload and HTTP response parsing |
 | `earlephilhower/ESP8266Audio` | ^1.9.7 | I²S RTTTL alarm generation |
 
-### Before Flashing
-
-1. Populate `SUPABASE_URL` and `SUPABASE_ANON_KEY` in `config.cpp`.
-2. Populate `NTP_SERVER` and `TIMEZONE` in `config.cpp` for your locale.
-3. Ensure the Neurowake Beacon firmware is flashed and advertising before the Station enters Phase 2.
-
 ---
 
-## 15. Related Documentation
+## 14. Related Documentation
 
 | Document | Description |
 |---|---|
 | [Beacon Firmware Reference](../neurowake%20beacon/README.md) | EOG acquisition, BLE peripheral implementation, power management |
 | [Database Reference](../database/README.md) | Schema, RLS policies, component interaction diagrams |
-| [Smart Alarm Research Justification](../neurowake_alarm_justification.docx) | Peer-reviewed medical literature backing for every alarm threshold |
-| [Model Directory](../Model/README.md) | XGBoost training pipeline, feature extraction library, data sources |
+| [Smart Alarm Research Justification](src/processing/README.md) | Peer-reviewed medical literature backing for every alarm threshold |
+| [Model Directory](../Model/README.md) | Model training pipeline, feature extraction library, data sources |
