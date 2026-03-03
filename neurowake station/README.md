@@ -27,9 +27,9 @@
 
 ## 1. System Overview
 
-The Neurowake Station is the central intelligence node of the Neurowake sleep monitoring system. It sits physically near the user's sleeping environment and operates across two sequential phases each night: first establishing a provisioned identity (WiFi credentials, Supabase session), then switching the BLE radio from provisioning server to a GATT central client that connects to the [Neurowake Beacon](../neurowake%20beacon/README.md) and classifies sleep in real time.
+The Neurowake Station is the central intelligence node of the Neurowake sleep monitoring system. It sits physically near the user's sleeping environment and operates across two sequential phases each night: first establishing a provisioned identity (WiFi credentials, Supabase session), then switching the BLE radio from provisioning server to a central client that connects to the [Neurowake Beacon](../neurowake%20beacon/README.md) and classifies sleep in real time.
 
-The Station's primary responsibility is to receive raw electrooculography (EOG) epochs from the Beacon over BLE, classify each 30-second window into one of four AASM sleep stages using an on-device XGBoost model, evaluate whether to trigger the smart alarm using a five-step medical decision engine, and persist all session metrics to the [Supabase cloud database](../database/README.md).
+The Station's primary responsibility is to receive raw electrooculography (EOG) epochs (1500 data points) from the Beacon over BLE, classify each 30-second window into one of four sleep stages using an on-device Machine Learning (ML) model, evaluate whether to trigger the smart alarm using a five-step medical decision engine, and persist all session metrics to the [Supabase cloud database](../database/README.md).
 
 ```mermaid
 graph TD
