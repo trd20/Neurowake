@@ -176,7 +176,7 @@ flowchart TD
 
 ## 7. Power Management
 
-The firmware applies aggressive power-gating techniques at every available level to minimise average current draw over a full night. The goal is to keep the Beacon functional for an entire sleep session on a CR2032 coin cell battery.
+The firmware applies aggressive power-gating techniques at every available level to minimise average current draw over a full night. The goal is to keep the Beacon functional for multiple sleep sessions on a CR2032 coin cell battery.
 
 ### 7.1 Techniques Summary
 
@@ -278,7 +278,7 @@ sequenceDiagram
         Beacon->>Beacon: Enter System-ON sleep
 
         Station->>Station: Extract 31 signal characteristics
-        Station->>Station: AI model predicts sleep stage
+        Station->>Station: ML model predicts sleep stage
         Station->>Station: Evaluate smart alarm conditions
 
         alt Stage has changed
