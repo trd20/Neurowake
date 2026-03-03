@@ -287,11 +287,11 @@ stateDiagram-v2
 
     state "Phase 2 — Monitoring Mode" as Central {
         Scanning --> Connecting : Beacon found
-        Connecting --> Connected-Beacon : Connection established
-        Connected-Beacon --> Receiving : Subscribed to data stream
+        Connecting --> ConnectedBeacon : Connection established
+        ConnectedBeacon --> Receiving : Subscribed to data stream
         Receiving --> Processing : 30 s of data ready
         Processing --> Receiving : Ready for next block
-        Connected-Beacon --> Scanning : Beacon disconnected
+        ConnectedBeacon --> Scanning : Beacon disconnected
     }
 ```
 ---
