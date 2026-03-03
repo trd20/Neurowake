@@ -61,7 +61,6 @@ The Station firmware targets the **Seeed Studio XIAO ESP32-S3**. This is a dual-
 ### Pin Assignments
 
 | Peripheral | Signal | GPIO |
-
 |---|---|---|
 | Status LED | Output | 9 |
 | Button 1 (user input) | Input (pull-up) | 8 |
