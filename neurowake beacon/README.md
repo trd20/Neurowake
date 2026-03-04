@@ -1,5 +1,7 @@
 # Neurowake Beacon — Firmware Reference
 
+![Neurowake Beacon Hardware](IMG_1276.HEIC)
+
 > **Platform:** Seeed Studio XIAO BLE (nRF52840)
 > **Framework:** Arduino (PlatformIO)
 > **Role:** Wearable EOG acquisition node — BLE peripheral, power-managed sensor streamer
