@@ -54,7 +54,7 @@ graph TD
 
 All tables reside in the `public` schema with **Row Level Security (RLS) enforced on every table**. Every row is scoped to the authenticated user via `auth.uid()` meaning no user can read or write rows belonging to another.
 
-The Station authenticates as the user via a Supabase JWT (access + refresh token pair) provisioned once through the App's BLE provisioning flow (see ). The App uses the standard Supabase session. Both are treated as the same authenticated principal, so all RLS policies apply identically to both clients.
+The Station authenticates as the user via a Supabase JWT (access + refresh token pair) provisioned once through the App's BLE provisioning flow (see [Station Firmware Reference — BLE Setup Server](../neurowake%20station/README.md#52-bluetooth-setup-server--srccommunicationble_servercpp)). The App uses the standard Supabase session. Both are treated as the same authenticated principal, so all RLS policies apply identically to both clients.
 
 ---
 
