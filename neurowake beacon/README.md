@@ -1,6 +1,6 @@
 # Neurowake Beacon — Firmware Reference
 
-![Neurowake Beacon Hardware](IMG_1276.HEIC)
+![Neurowake Beacon Hardware](IMG_1276.jpg)
 
 > **Platform:** Seeed Studio XIAO BLE (nRF52840)
 > **Framework:** Arduino (PlatformIO)
