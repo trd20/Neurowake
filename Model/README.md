@@ -145,8 +145,6 @@ flowchart LR
 
 Once every classifier has been trained and tested, the one that performs best on the data it has never seen before is chosen for deployment on the Station. Performance is not measured by how often the model is simply correct — that figure can be misleading when some sleep stages appear far more frequently than others in a night's recording. Instead, a score is used that accounts for the natural imbalance between stages and only rewards predictions that are genuinely better than random guessing. Both the score achieved during training and the score on the final unseen test data are recorded, so it is easy to spot whether a model has been over-tuned to the training data rather than learning patterns that generalise to new nights.
 
-The best-performing architecture across training sessions has consistently been XGBoost. The model deployed in the Station firmware was trained with 800 decision trees, classifying each 30-second epoch into one of the four sleep stages.
-
 ---
 
 ## 7. Related Documentation
