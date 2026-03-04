@@ -34,15 +34,28 @@ The pipeline produces a 4-class classifier with the same stage encoding used thr
 The C feature extraction library (`feature_extraction.c`) is shared between the training pipeline and the Station firmware. The identical implementation on both sides guarantees that the features seen by the model during training exactly match the features computed at inference time on the ESP32-S3.
 
 ```mermaid
-flowchart TD
-    A["Labeled CSV files<br/>(Beacon EOG epochs + Sleep2 ground truth)"] --> B
-    B["Load and validate data<br/>load_data()"] --> C
-    C["Feature extraction via C library<br/>extractFeatures() — 31 features per epoch"] --> D
-    D["Train/test split<br/>80 / 20, stratified"] --> E
-    E["RandomizedSearchCV<br/>Random Forest · Gradient Boosting · XGBoost"] --> F
-    F["Select best model<br/>by Cohen Kappa on held-out test set"] --> G
-    G["Evaluate<br/>classification report + confusion matrix"] --> H
-    H["Export<br/>xgboost_model.json + xgboost_model.h for firmware"]
+flowchart LR
+    subgraph Input["Input Data"]
+        direction TB
+        A["Labeled CSV files<br/>(EOG epochs + Sleep2 labels)"]
+    end
+
+    subgraph Processing["Feature Processing"]
+        direction TB
+        B["Load and validate data"] --> C["Extract 31 features per epoch"]
+    end
+
+    subgraph Modelling["Model Training"]
+        direction TB
+        D["Train / test split<br/>80 / 20"] --> E["Train classifiers"] --> F["Select best model"]
+    end
+
+    subgraph Deployment["Deployment"]
+        direction TB
+        G["Evaluate performance"] --> H["Export for firmware"]
+    end
+
+    Input --> Processing --> Modelling --> Deployment
 ```
 
 ---
