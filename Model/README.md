@@ -107,15 +107,23 @@ The feature order written by `extractFeatures` corresponds exactly to the `FEATU
 The full pipeline is driven by `main.py`. Running it once automatically handles every step — from preparing the data through to saving a model ready for deployment on the Station.
 
 ```mermaid
-flowchart TD
-    A["Prepare the C library<br/>Compile the feature extraction code so it can be used by Python"] --> B
-    B["Load overnight recordings<br/>Read all labeled sleep data from disk"] --> C
-    C["Compute signal features<br/>Summarise each 30-second epoch into 31 numerical characteristics"] --> D
-    D["Divide into training and test sets<br/>80% used to learn, 20% held back to measure real-world accuracy"] --> E
-    E["Train multiple classifiers<br/>Random Forest · Gradient Boosting · XGBoost<br/>Each tested across many settings to find the best configuration"] --> F
-    F["Pick the best model<br/>The classifier that scores highest on the unseen test data is selected"] --> G
-    G["Review performance<br/>Per-stage accuracy and an agreement score are printed for inspection"] --> H
-    H["Save for deployment<br/>The winning model is exported ready to be built into the Station firmware"]
+flowchart LR
+    subgraph Preparation["Data Preparation"]
+        direction TB
+        A["Compile C library"] --> B["Load recordings"] --> C["Extract features"]
+    end
+
+    subgraph Training["Model Training"]
+        direction TB
+        D["Split 80 / 20"] --> E["Train classifiers"] --> F["Select best model"]
+    end
+
+    subgraph Output["Output"]
+        direction TB
+        G["Evaluate performance"] --> H["Export for firmware"]
+    end
+
+    Preparation --> Training --> Output
 ```
 
 ---
