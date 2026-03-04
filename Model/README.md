@@ -14,9 +14,7 @@
 4. [Feature Extraction](#4-feature-extraction)
 5. [Training Pipeline](#5-training-pipeline)
 6. [Model Selection and Evaluation](#6-model-selection-and-evaluation)
-7. [Model Export](#7-model-export)
-8. [Common Commands](#8-common-commands)
-9. [Related Documentation](#9-related-documentation)
+7. [Related Documentation](#7-related-documentation)
 
 ---
 
@@ -37,14 +35,14 @@ The C feature extraction library (`feature_extraction.c`) is shared between the 
 
 ```mermaid
 flowchart TD
-    A["Labeled CSV files\n(Beacon EOG epochs + Sleep2 ground truth)"] --> B
-    B["Load and validate data\nload_data()"] --> C
-    C["Feature extraction via C library\nextractFeatures() — 31 features per epoch"] --> D
-    D["Train/test split\n80 / 20, stratified"] --> E
-    E["RandomizedSearchCV\nRandom Forest · Gradient Boosting · XGBoost"] --> F
-    F["Select best model\nby Cohen Kappa on held-out test set"] --> G
-    G["Evaluate\nclassification report + confusion matrix"] --> H
-    H["Export\nxgboost_model.json + xgboost_model.h for firmware"]
+    A["Labeled CSV files<br/>(Beacon EOG epochs + Sleep2 ground truth)"] --> B
+    B["Load and validate data<br/>load_data()"] --> C
+    C["Feature extraction via C library<br/>extractFeatures() — 31 features per epoch"] --> D
+    D["Train/test split<br/>80 / 20, stratified"] --> E
+    E["RandomizedSearchCV<br/>Random Forest · Gradient Boosting · XGBoost"] --> F
+    F["Select best model<br/>by Cohen Kappa on held-out test set"] --> G
+    G["Evaluate<br/>classification report + confusion matrix"] --> H
+    H["Export<br/>xgboost_model.json + xgboost_model.h for firmware"]
 ```
 
 ---
@@ -102,83 +100,35 @@ The 31 features span five categories chosen to capture the distinct signal chara
 
 The feature order written by `extractFeatures` corresponds exactly to the `FEATURE_NAMES` list in `main.py`. These two lists are the single source of truth for feature ordering — neither may be reordered without updating both, as the trained model encodes this order implicitly.
 
-The Python pipeline detects the data size from the first valid row at runtime, so the same code path handles any epoch length without modification. Rows whose `Data` column cannot be parsed, or whose sample count does not match the detected size, are logged as warnings and excluded from training.
-
 ---
 
 ## 5. Training Pipeline
 
-The full pipeline is driven by `main.py` and executes in seven sequential steps:
+The full pipeline is driven by `main.py`. Running it once automatically handles every step — from preparing the data through to saving a model ready for deployment on the Station.
 
-**Step 1 — Compile C library.** `compile_c_library()` invokes GCC to build `feature_extraction.c` into a platform-appropriate shared library (`.so` on Linux/macOS, `.dll` on Windows). Compilation is skipped if the library is already newer than the source file, so repeated runs are fast. The loaded library handle is passed into the feature extraction step.
-
-**Step 2 — Load data.** `load_data()` scans `data/` for all `*_labeled.csv` files, concatenates them into a single DataFrame, drops rows with missing labels, and logs the per-class sample count. Using multiple nights spreads the distribution across different physiological states and recording conditions.
-
-**Step 3 — Extract features.** `extract_features()` iterates over every row and calls `extractFeatures` via `ctypes`, writing each result into a pre-allocated NumPy matrix. Progress is logged at 25%, 50%, and 75% completion. Invalid rows are masked out and the final valid row count is reported.
-
-**Step 4 — Split.** The feature matrix and label vector are split 80/20 into training and test sets using `train_test_split` with stratification on the label, preserving the class distribution in both halves regardless of overall imbalance.
-
-**Step 5 — Hyperparameter search.** `train_models()` runs `RandomizedSearchCV` with 5-fold cross-validation over each classifier defined in `SEARCH_GRIDS`. The search spaces are:
-
-| Classifier | Key hyperparameters |
-|---|---|
-| Random Forest | `n_estimators`, `max_depth`, `min_samples_split`, `min_samples_leaf` |
-| Gradient Boosting | `n_estimators`, `learning_rate`, `max_depth`, `subsample` |
-| XGBoost | `n_estimators`, `max_depth`, `learning_rate`, `subsample`, `colsample_bytree`, `gamma` |
-
-Scoring uses Cohen's Kappa rather than accuracy. Accuracy is misleading on imbalanced sleep staging data because a model that predicts only the dominant class would achieve a high accuracy score while providing no useful classification. Cohen's Kappa accounts for class imbalance by measuring agreement above chance, making it the appropriate metric for this task.
-
-**Step 6 — Evaluate.** `evaluate_model()` prints a full classification report and confusion matrix for the best model on the held-out test set, alongside the final Cohen's Kappa score.
-
-**Step 7 — Save.** `model_exporter.save_models()` writes every trained model to `scripts/models/` as a pickle file. The XGBoost model is additionally saved in its native JSON format (`xgboost_model.json`), which serves as the source for the firmware header.
+```mermaid
+flowchart TD
+    A["Prepare the C library<br/>Compile the feature extraction code so it can be used by Python"] --> B
+    B["Load overnight recordings<br/>Read all labeled sleep data from disk"] --> C
+    C["Compute signal features<br/>Summarise each 30-second epoch into 31 numerical characteristics"] --> D
+    D["Divide into training and test sets<br/>80% used to learn, 20% held back to measure real-world accuracy"] --> E
+    E["Train multiple classifiers<br/>Random Forest · Gradient Boosting · XGBoost<br/>Each tested across many settings to find the best configuration"] --> F
+    F["Pick the best model<br/>The classifier that scores highest on the unseen test data is selected"] --> G
+    G["Review performance<br/>Per-stage accuracy and an agreement score are printed for inspection"] --> H
+    H["Save for deployment<br/>The winning model is exported ready to be built into the Station firmware"]
+```
 
 ---
 
 ## 6. Model Selection and Evaluation
 
-After `RandomizedSearchCV` completes for all classifiers, the model with the highest Cohen's Kappa on the held-out test set is selected as the deployment candidate. Both cross-validation Kappa (computed on training folds) and test Kappa are logged to allow detection of overfitting.
+Once every classifier has been trained and tested, the one that performs best on the data it has never seen before is chosen for deployment on the Station. Performance is not measured by how often the model is simply correct — that figure can be misleading when some sleep stages appear far more frequently than others in a night's recording. Instead, a score is used that accounts for the natural imbalance between stages and only rewards predictions that are genuinely better than random guessing. Both the score achieved during training and the score on the final unseen test data are recorded, so it is easy to spot whether a model has been over-tuned to the training data rather than learning patterns that generalise to new nights.
 
-The best-performing architecture across training sessions has consistently been XGBoost. The model deployed in the Station firmware (`xgboost_model.h`) was trained with 800 trees, producing a 4-class classifier over the 31-feature input vector.
-
----
-
-## 7. Model Export
-
-Two export steps convert the trained model into a form suitable for embedded deployment.
-
-**JSON export (`model_exporter.py`).** XGBoost's native `save_model()` method writes the full tree ensemble to `scripts/models/xgboost_model.json`. This format is platform-independent and human-readable, and it is the authoritative source for the firmware model.
-
-**C header export (`convert_model_to_h.py`).** This script reads `xgboost_model.json` and transpiles the tree ensemble into a C header file (`xgboost_model.h`). The header is copied to both `neurowake station/src/processing/` and `neurowake station/include/processing/`, where it is included directly by `sleep_stage_classifier.cpp`. This approach avoids any file I/O on the microcontroller — the model is compiled into the firmware binary at build time.
+The best-performing architecture across training sessions has consistently been XGBoost. The model deployed in the Station firmware was trained with 800 decision trees, classifying each 30-second epoch into one of the four sleep stages.
 
 ---
 
-## 8. Common Commands
-
-Run these commands from the `model/scripts/` directory.
-
-```bash
-# Install Python dependencies
-pip install xgboost scikit-learn numpy pandas
-
-# Compile the C feature extraction shared library manually (Linux / macOS)
-gcc -shared -fPIC -O2 -o feature_extraction.so feature_extraction.c -lm
-
-# Compile on Windows
-gcc -shared -o feature_extraction.dll feature_extraction.c -lm
-
-# Run the full training pipeline
-# (auto-compiles the C library, loads data, trains, evaluates, and exports all models)
-python main.py
-
-# Convert the exported XGBoost JSON model to a C header for firmware deployment
-python convert_model_to_h.py
-```
-
-The training script calls `compile_c_library()` automatically on every run. Manual compilation above is only needed for isolated testing of the C library outside the pipeline.
-
----
-
-## 9. Related Documentation
+## 7. Related Documentation
 
 | Document | Description |
 |---|---|
