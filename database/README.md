@@ -52,9 +52,9 @@ graph TD
 
 ## 2. Security Model
 
-All tables reside in the `public` schema with **Row Level Security (RLS) enforced on every table**. Every row is scoped to the authenticated user via `auth.uid()` — no user can read or write rows belonging to another. RLS must never be disabled and must never be bypassed using the service role key from client-side code.
+All tables reside in the `public` schema with **Row Level Security (RLS) enforced on every table**. Every row is scoped to the authenticated user via `auth.uid()` meaning no user can read or write rows belonging to another.
 
-The Station authenticates as the user via a Supabase JWT (access + refresh token pair) provisioned once through the App's BLE setup flow. The App uses the standard Supabase session. Both are treated as the same authenticated principal, so all RLS policies apply identically to both clients.
+The Station authenticates as the user via a Supabase JWT (access + refresh token pair) provisioned once through the App's BLE provisioning flow (see ). The App uses the standard Supabase session. Both are treated as the same authenticated principal, so all RLS policies apply identically to both clients.
 
 ---
 
@@ -64,7 +64,7 @@ The database contains four tables. `auth.users` is managed entirely by Supabase 
 
 ### 3.1 `auth.users` *(managed by Supabase Auth)*
 
-The primary identity store, managed entirely by Supabase Auth. The `id` column is a UUID that serves as the foreign key anchor for every other table. The application never writes to this table directly — user creation and credential management go through the Supabase Auth API.
+The primary identity store, managed entirely by Supabase Auth. The `id` column is a UUID that serves as the foreign key anchor for every other table.
 
 ---
 
@@ -174,13 +174,13 @@ graph LR
 
 ### 6.1 Neurowake Beacon *(nRF52840)*
 
-The Beacon is a pure BLE peripheral with no network connectivity. It has no direct database access whatsoever. All data it produces — raw EOG samples — is transmitted over BLE to the Station, which is the sole component responsible for classifying and persisting it.
+The Beacon is a pure BLE peripheral with no network connectivity. It has no direct database access. All data it produces is transmitted over BLE to the Station, which is the sole component responsible for classifying and persisting it.
 
 ---
 
 ### 6.2 Neurowake Station *(ESP32-S3)*
 
-The Station authenticates using the user's Supabase JWT provisioned once through the App's BLE setup flow. It communicates with the PostgREST REST API over HTTPS. All requests are authenticated using this token; `ensureValidToken()` is called before every HTTPS operation to silently refresh the session if it has expired.
+The Station authenticates using the user's Supabase JWT provisioned once through the App's BLE provisioning flow. It communicates with the schema over HTTPS. All requests are authenticated using the token; `ensureValidToken()` is called before every HTTPS operation to silently refresh the session if it has expired.
 
 | Operation | Table | Trigger |
 |---|---|---|
@@ -237,7 +237,7 @@ sequenceDiagram
 
 ### Why Only Stage Transitions Are Written
 
-Sleep is monitored continuously, producing one classification every 30 seconds — up to 960 classifications over an eight-hour night. Writing every classification would generate an impractical volume of rows, increase network activity, and make historical queries unnecessarily expensive. Because sleep stages are naturally stable — a person typically remains in the same stage for several consecutive minutes — the Station writes a row to `public.sleep_data` only when the predicted stage differs from the previous one. The App reconstructs the full hypnogram by interpolating between recorded transitions, accurately representing the entire night from a small number of events.
+Sleep is monitored continuously, producing one classification every 30 seconds. Writing every classification would generate an impractical volume of rows, increase network activity, and make historical queries unnecessarily expensive. Because sleep stages are naturally stable the Station writes a row to `public.sleep_data` only when the predicted stage differs from the previous one. The App reconstructs the full hypnogram by interpolating between recorded transitions using the timestamp of the change, accurately representing the entire night from a smaller number of events.
 
 ---
 
