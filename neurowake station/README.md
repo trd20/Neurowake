@@ -258,7 +258,7 @@ Instead, the Station uses a sparse transition log: it records a row to `public.s
 
 The heart of the Neurowake system is a five-step decision algorithm that runs after every 30-second sleep classification to determine whether conditions are right to trigger the alarm. Rather than waking the user at a fixed time, it seeks the optimal moment within the user's chosen wake-up window — preferring light sleep for a gentler, more alert awakening, while guaranteeing the alarm fires no later than the user's hard deadline regardless of sleep stage.
 
-For the complete research justification, sleep-stage physiology, and peer-reviewed literature citations behind every decision threshold, see the [Smart Alarm Research Justification](src/processing/README.md).
+For the complete research justification, sleep-stage physiology, and peer-reviewed literature citations behind every decision threshold, see the [Smart Alarm Research Justification](Smart%20Alarm%20Research.md).
 
 ---
 
@@ -474,7 +474,7 @@ build_flags  =
 |---|---|
 | [Beacon Firmware Reference](../neurowake%20beacon/README.md) | EOG acquisition, BLE peripheral implementation, power management |
 | [Database Reference](../database/README.md) | Schema, RLS policies, component interaction diagrams |
-| [Smart Alarm Research Justification](src/processing/README.md) | Peer-reviewed medical literature backing for every alarm threshold |
+| [Smart Alarm Research Justification](Smart%20Alarm%20Research.md) | Peer-reviewed medical literature backing for every alarm threshold |
 | [Model Directory](../model/README.md) | Model training pipeline, feature extraction library, data sources |
 
 
