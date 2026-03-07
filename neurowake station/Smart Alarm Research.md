@@ -66,7 +66,6 @@ For implementation detail, see the [Station README](../neurowake%20station/READM
 
 Once a sleep stage is classified, `shouldTriggerAlarm()` in `awakening_manager.cpp` evaluates whether the alarm should fire. The function runs five sequential checks: each earlier step acts as a gate that must pass before the next is reached. If any gate fails, the function returns `false` and the system waits for the next 30-second epoch.
 
-Step 0 — the hard deadline — is evaluated first and cannot be suppressed by any subsequent condition. Beyond that, the sequence moves from temporal context check, through sleep quantity and quality guards, to a final stage-preference evaluation.
 
 ### 4.1 Step 0 — The Hard Deadline Guarantee
 
