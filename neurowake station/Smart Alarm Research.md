@@ -12,8 +12,8 @@
 2. [The Problem: Sleep Inertia and Stage Physiology](#2-sleep-inertia-and-the-four-sleep-stages)
 3. [Signal Acquisition and Classification Foundation](#3-signal-acquisition-and-classification-foundation)
 4. [The Five-Step Decision Engine](#4-the-five-step-decision-engine)
-5. [Parameter Defaults Table](#6-parameter-defaults-table)
-6. [References](#7-references)
+5. [Parameter Defaults Table](#5-parameter-defaults-table)
+6. [References](#6-references)
 
 ---
 
