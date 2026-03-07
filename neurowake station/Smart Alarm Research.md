@@ -54,9 +54,9 @@ Single-channel EOG is a validated simplification for consumer-grade sleep monito
 
 ```mermaid
 flowchart LR
-    A["1500 raw samples\n(BLE stream)"] --> B["Feature extraction\n31 features"]
-    B --> C["XGBoost inference\n800 trees · 4 classes"]
-    C --> D["Stage output\nAwake / Light / Deep / REM"]
+    A["1500 raw samples (BLE stream)"] --> B["Feature extraction 31 features"]
+    B --> C["XGBoost inference 800 trees · 4 classes"]
+    C --> D["Stage output Awake / Light / Deep / REM"]
 ```
 For implementation detail, see the [Station README](../neurowake%20station/README.md).
 
