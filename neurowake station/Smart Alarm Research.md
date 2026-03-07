@@ -9,7 +9,7 @@
 ## Table of Contents
 
 1. [Purpose and Scope](#1-purpose-and-scope)
-2. [The Problem: Sleep Inertia and Stage Physiology](#2-the-problem-sleep-inertia-and-stage-physiology)
+2. [The Problem: Sleep Inertia and Stage Physiology](#2-sleep-inertia-and-the-four-sleep-stages)
 3. [Signal Acquisition and Classification Foundation](#3-signal-acquisition-and-classification-foundation)
 4. [The Five-Step Decision Engine](#4-the-five-step-decision-engine)
 5. [Parameter Defaults Table](#6-parameter-defaults-table)
