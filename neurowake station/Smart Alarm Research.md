@@ -29,14 +29,14 @@ This document provides a comprehensive academic justification for the smart alar
 
 During a night, the brain cycles through four distinct stages. The table below summarises their characteristics and relative wakeup suitability:
 
-| Stage | Sleep Inertia | Arousal Difficulty | Suitability for Alarm |
-|---|---|---|---|
-| **Light Sleep (N1/N2)** | 1–3 min | Low | Optimal (9.5) |
-| **Wake** | 0 min | — | Very good (8.0) |
-| **REM** | 5–15 min | Moderate | Fallback (5.5) |
-| **Deep Sleep (N3/SWS)** | 20–60 min | High | Avoid (1.5) |
+| Code | Stage Name | Neural Signature | Sleep Inertia | KSS on Wake | PREF Score |
+|---|---|---|---|---|---|
+| **1** | **Light Sleep (N1/N2)** | Low delta power; sleep spindles; low arousal threshold | 1–3 min | ~3–4 (fairly alert) | **9.5** |
+| **0** | **Wake** | Fully conscious; no delta suppression | 0 min | ~2–3 (alert) | **8.0** |
+| **3** | **REM Sleep** | Active cortex; motor inhibition; elevated arousal threshold | 5–15 min | ~4–5 (some grogginess) | **5.5** |
+| **2** | **Deep Sleep (N3/SWS)** | Maximum delta waves; high arousal threshold; tissue repair | 20–60 min | ~6–8 (significant impairment) | **1.5** |
 
-The **Karolinska Sleepiness Scale (KSS)** (Åkerstedt & Gillberg, 1990) and **PREF Score** (0–10, derived from inertia duration and arousal threshold) quantify wakeup suitability for each stage.
+The **Karolinska Sleepiness Scale (KSS)** is a validated 1–9 clinical instrument for measuring subjective sleepiness. A score of 3–4 is described as *fairly alert*; a score of 6–8 represents *some signs of sleepiness, fighting sleep* (Åkerstedt & Gillberg, 1990). The **PREF Score** (0–10) was derived by synthesising peer-reviewed sources on inertia duration, arousal threshold, and cognitive recovery time, and quantifies how safe each stage is as an alarm trigger point.
 
 ---
 
