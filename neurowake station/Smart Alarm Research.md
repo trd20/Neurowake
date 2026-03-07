@@ -2,7 +2,7 @@
 
 > **Module:** `awakening_manager.cpp` / `awakening_manager.h`  
 > **Related:** `sleep_detector.cpp`, `sleep_metrics.cpp`, `sleep_database.cpp`, `sleep_stage_classifier.cpp`  
-> **Course:** ECM3175 | Tobias Rovira | Version 2.0 — February 2026
+
 
 ---
 
