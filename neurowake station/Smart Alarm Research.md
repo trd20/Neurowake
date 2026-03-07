@@ -12,9 +12,8 @@
 2. [The Problem: Sleep Inertia and Stage Physiology](#2-the-problem-sleep-inertia-and-stage-physiology)
 3. [Signal Acquisition and Classification Foundation](#3-signal-acquisition-and-classification-foundation)
 4. [The Five-Step Decision Engine](#4-the-five-step-decision-engine)
-5. [Stage Entry Timing Architecture](#5-stage-entry-timing-architecture)
-6. [Parameter Defaults Table](#6-parameter-defaults-table)
-7. [References](#7-references)
+5. [Parameter Defaults Table](#6-parameter-defaults-table)
+6. [References](#7-references)
 
 ---
 
@@ -22,32 +21,22 @@
 
 This document provides a comprehensive academic justification for the smart alarm triggering logic implemented in the Neurowake Station firmware. Every decision threshold, guard condition, and stage-preference rule in the codebase is traced to peer-reviewed sleep medicine literature. Citations are drawn from polysomnography, chronobiology, and embedded systems literature, and are linked explicitly to the relevant source code constructs.
 
-The document is structured to be accessible to readers without a medical or technical background while providing the implementation-level depth required for academic evaluation. Readers who want to understand the system architecture first should consult the [Station README](../neurowake%20station/README.md); readers who want the database schema context should consult the [Database Reference](../database/README.md).
-
 ---
 
-## 2. The Problem: Sleep Inertia and Stage Physiology
+## 2. Sleep Inertia and the Four Sleep Stages
 
-Most people have experienced waking from deep, dreamless sleep to an alarm — feeling groggy, disoriented, and unable to think clearly for several minutes or longer. This phenomenon is called **sleep inertia**: the temporary impairment in cognitive and motor performance that follows awakening. It is not merely subjective — clinical research consistently demonstrates measurable deficits in reaction time, memory, and decision-making that depend directly on which stage of sleep a person is woken from (Jewett et al., 1999; Dinges et al., 1985).
+**Sleep inertia** is the temporary impairment in cognitive and motor performance that follows awakening (Jewett et al., 1999; Dinges et al., 1985). The severity of sleep inertia depends directly on which sleep stage a person is woken from.
 
-Sleep is not a uniform state. During a typical night, the brain cycles through four distinct stages, each with different physiological characteristics classified by the American Academy of Sleep Medicine (AASM) using standardised criteria. Understanding these stages is the prerequisite for understanding every decision the Neurowake alarm engine makes.
+During a night, the brain cycles through four distinct stages. The table below summarises their characteristics and relative wakeup suitability:
 
-### 2.1 The Four Sleep Stages
+| Stage | Sleep Inertia | Arousal Difficulty | Suitability for Alarm |
+|---|---|---|---|
+| **Light Sleep (N1/N2)** | 1–3 min | Low | Optimal (9.5) |
+| **Wake** | 0 min | — | Very good (8.0) |
+| **REM** | 5–15 min | Moderate | Fallback (5.5) |
+| **Deep Sleep (N3/SWS)** | 20–60 min | High | Avoid (1.5) |
 
-| Code | Stage Name | Neural Signature | Sleep Inertia | KSS on Wake | PREF Score |
-|---|---|---|---|---|---|
-| **1** | **Light Sleep (N1/N2)** | Low delta power; sleep spindles; low arousal threshold | 1–3 min | ~3–4 (fairly alert) | **9.5** |
-| **0** | **Wake** | Fully conscious; no delta suppression | 0 min | ~2–3 (alert) | **8.0** |
-| **3** | **REM Sleep** | Active cortex; motor inhibition; elevated arousal threshold | 5–15 min | ~4–5 (some grogginess) | **5.5** |
-| **2** | **Deep Sleep (N3/SWS)** | Maximum delta waves; high arousal threshold; tissue repair | 20–60 min | ~6–8 (significant impairment) | **1.5** |
-
-The **Karolinska Sleepiness Scale (KSS)** is a validated 1–9 clinical instrument for measuring subjective sleepiness. A score of 3–4 is described as *fairly alert*; a score of 6–8 represents *some signs of sleepiness, fighting sleep* (Åkerstedt & Gillberg, 1990). The **PREF Score** (0–10) was derived by synthesising peer-reviewed sources on inertia duration, arousal threshold, and cognitive recovery time, and quantifies how safe each stage is as an alarm trigger point.
-
-### 2.2 Sleep Cycle Structure
-
-Sleep progresses in recurring cycles of approximately 85–95 minutes rather than linearly through each stage. Each cycle includes a transition through light sleep, creating a periodic window where arousal is substantially easier than from deep sleep. Across the night, early cycles contain proportionally more deep sleep while later cycles shift toward lighter sleep and REM — a natural progression that makes window-based alarm triggering reliable.
-
-This nightly architecture is directly reflected in the algorithm's Step 3, which relaxes its deep-sleep guard as the night progresses and deep sleep naturally decreases.
+The **Karolinska Sleepiness Scale (KSS)** (Åkerstedt & Gillberg, 1990) and **PREF Score** (0–10, derived from inertia duration and arousal threshold) quantify wakeup suitability for each stage.
 
 ---
 
@@ -57,13 +46,11 @@ Before any alarm decision can be made, the system must classify the user's curre
 
 ### 3.1 Electrooculography (EOG) as a Sleep Stage Sensor
 
-The [Neurowake Beacon](../neurowake%20beacon/README.md) captures a single bipolar **electrooculography (EOG)** channel at 50 Hz, collecting 1,500 samples every 30 seconds. EOG measures the electrical potential difference generated by ocular movement: the cornea carries a positive charge relative to the retina, so each movement of the eye produces a characteristic voltage waveform.
+The [Neurowake Beacon](../neurowake%20beacon/README.md) captures a single bipolar **electrooculography (EOG)** channel at 50 Hz, collecting 1,500 samples every 30 seconds. EOG measures ocular movement via electrical potential difference.
 
-Traditional clinical sleep studies (polysomnography, PSG) use multiple simultaneous channels including EEG, EMG, and EOG. Single-channel EOG is a validated simplification for consumer-grade monitoring. Jain and Ramakrishnan (n.d.) demonstrate that a single EOG channel performs well for distinguishing sleep stages from wake in both healthy individuals and clinical populations.
+Single-channel EOG is a validated simplification for consumer-grade sleep monitoring (Jain & Ramakrishnan, n.d.), performing well for distinguishing sleep stages from wake.
 
 ### 3.2 The Classification Pipeline
-
-Each 30-second epoch is processed by `feature_extraction.c`, which computes 31 features from the raw samples. These are passed directly to the on-device XGBoost model for classification. For implementation detail, see the [Station README](../neurowake%20station/README.md).
 
 ```mermaid
 flowchart LR
@@ -71,6 +58,7 @@ flowchart LR
     B --> C["XGBoost inference\n800 trees · 4 classes"]
     C --> D["Stage output\nAwake / Light / Deep / REM"]
 ```
+For implementation detail, see the [Station README](../neurowake%20station/README.md).
 
 ---
 
@@ -80,32 +68,9 @@ Once a sleep stage is classified, `shouldTriggerAlarm()` in `awakening_manager.c
 
 Step 0 — the hard deadline — is evaluated first and cannot be suppressed by any subsequent condition. Beyond that, the sequence moves from temporal context check, through sleep quantity and quality guards, to a final stage-preference evaluation.
 
-```mermaid
-flowchart TD
-    S0{"STEP 0\nDeadline passed?"} -->|Yes — fire unconditionally| FIRE["Alarm fires"]
-    S0 -->|No| S1{"STEP 1\nInside awakening window?"}
-    S1 -->|No| WAIT["Wait for next epoch"]
-    S1 -->|Yes| S2{"STEP 2\n4+ hours slept?"}
-    S2 -->|No| WAIT
-    S2 -->|Yes| S3{"STEP 3\nDeep sleep dominant\nand < 60 min deep?"}
-    S3 -->|Yes| WAIT
-    S3 -->|No| S4["STEP 4\nAge-adjusted minimum\nlight-sleep duration"]
-    S4 --> S5{"STEP 5\nCurrent stage?"}
-    S5 -->|Light Sleep| LS{"In stage ≥ min duration?"}
-    S5 -->|Awake| WK{"In stage ≥ 2 min?"}
-    S5 -->|REM| RM{"≤10 min to deadline\nand ≥5 min in REM?"}
-    S5 -->|Deep Sleep| WAIT
-    LS -->|Yes| FIRE
-    LS -->|No| WAIT
-    WK -->|Yes| FIRE
-    WK -->|No| WAIT
-    RM -->|Yes| FIRE
-    RM -->|No| WAIT
-```
-
 ### 4.1 Step 0 — The Hard Deadline Guarantee
 
-The alarm must fire by `Max_wake_up` regardless of sleep stage. When the deadline is reached, `shouldTriggerAlarm()` returns `true` unconditionally — even from deep sleep. This check is evaluated first and cannot be overridden by any subsequent condition.
+The alarm must fire by `Max_wake_up` regardless of sleep stage. When the deadline is reached, `shouldTriggerAlarm()` returns `true` unconditionally — even from deep sleep (Jewett et al., 1999). This check is evaluated first and cannot be overridden by any subsequent condition.
 
 ```cpp
 int minsLeft = getMinsUntilDeadline();
@@ -114,13 +79,9 @@ if (minsLeft <= 0) {
 }
 ```
 
-`getMinsUntilDeadline()` computes the difference between the current NTP-synchronised wall time and the stored deadline, with midnight wraparound handling.
-
 ### 4.2 Step 1 — The Awakening Window Gate
 
-The awakening window is the period before the deadline during which the alarm is permitted to fire. Outside this window, the function returns `false` immediately.
-
-The window is derived by subtracting `Awakening_window` minutes from `Max_wake_up` when the night record is fetched. A default of 30 minutes is used, which is sufficient to capture at least one light-sleep transition on most nights. `isInAwakeningWindow()` handles windows that span midnight.
+The awakening window is the period before the deadline during which the alarm is permitted to fire. A default of 30 minutes is sufficient to capture at least one light-sleep transition on most nights (Åkerstedt et al., 2009). Outside this window, the function returns `false` immediately.
 
 ```cpp
 if (!isInAwakeningWindow()) {
@@ -130,7 +91,7 @@ if (!isInAwakeningWindow()) {
 
 ### 4.3 Step 2 — The Minimum Total Sleep Guard
 
-Even within the awakening window and in an optimal stage, the alarm will not fire if fewer than four hours of total sleep have been recorded. This prevents waking a user who fell asleep late and reached light sleep after only two to three hours — a situation where the stage may look suitable but the overall sleep quantity is insufficient.
+The alarm will not fire if fewer than four hours of total sleep have been recorded (Dinges et al., 1997). This prevents waking a user who fell asleep late and reached light sleep after only a few hours.
 
 ```cpp
 uint32_t totalSleepMin = (deepSleepSeconds + remSleepSeconds + lightSleepSeconds) / 60;
@@ -141,9 +102,7 @@ if (totalSleepMin < MIN_TOTAL_SLEEP_MIN) {  // 240 minutes
 
 ### 4.4 Step 3 — The Deep Sleep Guard
 
-In the first part of a night, deep sleep accounts for a large fraction of total sleep time. This is a normal and important phase: interrupting it before it is substantially complete leads to degraded sleep quality and next-day impairment.
-
-This step prevents the alarm from firing while deep sleep is still clearly dominant — defined as exceeding 30% of total sleep time — and fewer than 60 minutes of deep sleep have accumulated. As the night progresses and deep sleep naturally decreases, this constraint relaxes automatically.
+Early in the night, deep sleep represents a large fraction of total sleep time and must complete substantially before interruption (Dijk, 1995). This step prevents the alarm from firing while deep sleep exceeds 30% of total sleep time (Berry et al., 2017) and fewer than 60 minutes have accumulated. As the night progresses and deep sleep naturally decreases, this constraint relaxes automatically.
 
 ```cpp
 uint32_t deepPercent = (deepSleepSeconds * 100UL) / (totalSleepMin * 60UL);
@@ -154,17 +113,14 @@ if (deepPercent > DEEP_DOMINANT_THRESHOLD && deepSleepSeconds < MIN_SWS_BEFORE_S
 
 ### 4.5 Step 4 — Age-Adjusted Threshold
 
-The minimum time that must be spent in light sleep before the alarm fires varies with age. Younger adults tend to enter stable light sleep quickly; middle-aged adults require a slightly longer confirmation window; older adults have naturally shorter light-sleep episodes such that a longer threshold would frequently be missed.
-
-This step looks up the user's age from the `user_info` table and selects the appropriate minimum:
+The minimum time required in light sleep before the alarm fires varies by age. Younger adults reach stable light sleep quickly (Feinberg & Floyd, 1979; Tassi & Muzet, 2000); older adults have naturally shorter light-sleep episodes (Ohayon et al., 2004).
 
 | Age Group | Min Light Sleep Duration |
 |---|---|
-| Under 30 | 3 minutes |
-| 30–60 | 5 minutes |
-| Over 60 | 3 minutes |
+| Under 30 | 3 minutes (Tassi & Muzet, 2000) |
+| 30–60 | 5 minutes (Trotti, 2017) |
+| Over 60 | 3 minutes (Ohayon et al., 2004) |
 
-If the user's age cannot be retrieved, the system defaults to 35, applying the more conservative 5-minute threshold.
 
 ```cpp
 uint8_t getMinLightDuration(uint8_t age) {
@@ -180,7 +136,7 @@ The final step evaluates the classified stage against the research-backed prefer
 
 #### 4.6.1 Light Sleep — Preferred Trigger (PREF Score: 9.5)
 
-The optimal wakeup stage. Arousal threshold is at its lowest within the cycle and sleep inertia is minimal (1–3 minutes). The alarm fires once the user has been in light sleep for the age-adjusted minimum duration determined in Step 4.
+Optimal wakeup stage with minimal sleep inertia (Tassi & Muzet, 2000; Carskadon & Dement, 2011). The alarm fires once the user has been in light sleep for the age-adjusted minimum duration determined in Step 4.
 
 ```cpp
 case STAGE_LIGHT_SLEEP:
@@ -189,7 +145,7 @@ case STAGE_LIGHT_SLEEP:
 
 #### 4.6.2 Wake — Second-Best Trigger (PREF Score: 8.0)
 
-Brief spontaneous wake episodes occur naturally during sleep and typically self-resolve within two minutes without the person reaching full consciousness. A 2-minute minimum ensures the detected wakefulness is genuine before the alarm fires.
+Brief spontaneous wake episodes occur naturally and typically self-resolve within two minutes (Ogilvie, 2001; Åkerstedt & Gillberg, 1990). A 2-minute minimum ensures the detected wakefulness is genuine before the alarm fires.
 
 ```cpp
 case STAGE_AWAKE:
@@ -198,7 +154,7 @@ case STAGE_AWAKE:
 
 #### 4.6.3 REM Sleep — Last-Resort Fallback (PREF Score: 5.5)
 
-REM sleep carries moderate sleep inertia (5–15 minutes). It is used as a trigger only when the deadline is within 10 minutes and the user has been in REM for at least 5 minutes — at which point a REM wakeup is preferable to a forced deep-sleep wakeup at the hard deadline.
+REM sleep carries moderate sleep inertia (Ferrara et al., 2006; Carskadon & Rechtschaffen, 2005). It is used as a trigger only when the deadline is within 10 minutes and the user has been in REM for at least 5 minutes — at which point a REM wakeup is preferable to a forced deep-sleep wakeup at the hard deadline.
 
 ```cpp
 case STAGE_REM:
@@ -207,7 +163,7 @@ case STAGE_REM:
 
 #### 4.6.4 Deep Sleep — Hard Avoidance (PREF Score: 1.5)
 
-Deep sleep is never used as a trigger. Sleep inertia can last 20–60 minutes and arousal thresholds are at their highest. The only path to waking from deep sleep is the unconditional deadline in Step 0.
+Deep sleep is never used as a trigger. Sleep inertia can last 20–60 minutes with measurable impairment lasting up to one hour (Jewett et al., 1999; Dinges et al., 1985; Krueger et al., 2008). The only path to waking from deep sleep is the unconditional deadline in Step 0.
 
 ```cpp
 case STAGE_DEEP_SLEEP:
@@ -216,38 +172,11 @@ case STAGE_DEEP_SLEEP:
 
 ---
 
-## 5. Stage Entry Timing Architecture
-
-Every stage-preference check in Step 5 requires `timeInStageMin`: the number of minutes the user has continuously been in the current sleep stage. This cannot be derived from the cumulative metric accumulators in `sleep_metrics.cpp`, which track total stage durations across the night rather than the duration of the most recent uninterrupted episode.
-
-### 5.1 The `stageEntryTime` Pattern
-
-Stage entry timing is maintained via the global `stageEntryTime` in `awakening_manager.h`, set to `millis()` on every detected stage change in `sleep_detector.cpp`:
-
-```cpp
-// sleep_detector.cpp — on stage change detection
-if (detectedStage != lastSleepStage) {
-    stageEntryTime = millis();  // Record entry into new stage
-    sendSleepStageToSupabase(detectedStage);
-    trackAwakening(detectedStage, lastSleepStage);
-    lastSleepStage = detectedStage;
-}
-```
-
-The duration in the current stage is then computed in `shouldTriggerAlarm()`:
-
-```cpp
-uint32_t timeInStageMin = (stageEntryTime > 0)
-                        ? (millis() - stageEntryTime) / 60000UL
-                        : 0;
-```
----
-
-## 6. Parameter Defaults Table
+## 5. Parameter Defaults Table
 
 All values below are derived from peer-reviewed literature and mapped directly to the Neurowake database schema and firmware constants.
 
-### 6.1 Global Parameters
+### 5.1 Global Parameters
 
 | Parameter | Default Value | Unit | Source | Code Location |
 |---|---|---|---|---|
@@ -264,7 +193,7 @@ All values below are derived from peer-reviewed literature and mapped directly t
 
 ---
 
-## 7. References
+## 6. References
 
 Åkerstedt, T., & Gillberg, M. (1990). Subjective and objective sleepiness in the active individual. *International Journal of Neuroscience*, 52(1–2), 29–37.
 
