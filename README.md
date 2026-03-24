@@ -20,21 +20,24 @@ No raw biometric data leaves the device for inference. The ML model is compiled 
 
 
 ```mermaid
-flowchart TD
-    subgraph UserEnvironment ["User Environment"]
-        direction LR
-        B["<b>Beacon</b><br/>nRF52840<br/>AD8232 EOG"]
-        S["<b>Station</b><br/>ESP32-S3<br/><br/>Feature extraction<br/>XGBoost inference<br/>Smart alarm decision"]
-        
-        B -->|"BLE stream<br/>(1500 samples / ~33 s)"| S
+graph TD
+    subgraph Physical["Physical Environment"]
+        Beacon["Neurowake Beacon - Wearable eye-movement sensor"]
+        Station["Neurowake Station - Sleep classification hub"]
     end
 
-    DB["<b>Supabase</b><br/>PostgreSQL<br/><br/>Sleep schedule, stage log,<br/>user profile, metrics"]
-    
-    App["<b>Neurowake App</b><br/>React Native / Expo<br/><br/>Set alarm · View hypnogram<br/>Dashboard · Sleep metrics"]
+    subgraph Cloud["Cloud Storage"]
+        DB[("Supabase (Database) - Sleep records & history")]
+    end
 
-    S -->|HTTPS| DB
-    DB <-->|REST API| App
+    subgraph App["Mobile Application"]
+        AppUI["Neurowake App - Schedule · Dashboard · History"]
+    end
+
+    Beacon -- "Raw EOG epoch every 30 seconds over BLE" --> Station
+    Station -- "Uploads sleep stages and session metrics" --> DB
+    AppUI -- "Reads and writes sleep schedule & history" --> DB
+    AppUI -- "Initial setup - WiFi and account credentials" --> Station
 ```
 
 **Data flow in brief:**
@@ -66,17 +69,11 @@ Each cycle it activates the AD8232, samples the EOG signal at **50 Hz for 30 sec
 
 ### Neurowake Station — `neurowake station/`
 
-The Station is a **Seeed Studio XIAO ESP32-S3** running FreeRTOS. It acts as the intelligence layer of the system, orchestrating five sub-modules:
+The Station is the bedside hub of Neurowake. It listens to the wearable through the night, interprets sleep patterns in real time, and decides when to wake you during the best possible moment inside your chosen wake-up window.
 
-| Module | File | Responsibility |
-|---|---|---|
-| Classifier | `sleep_stage_classifier.cpp` | Feature extraction → XGBoost inference → `SleepStage` enum |
-| Alarm engine | `awakening_manager.cpp` | Five-step smart alarm decision logic |
-| Metrics | `sleep_metrics.cpp` | Per-night accumulator (deep, REM, light, efficiency) |
-| Database | `sleep_database.cpp` | Supabase HTTPS — fetch schedule, post stages, patch metrics |
-| Orchestrator | `sleep_detector.cpp` | Epoch pipeline coordinator |
+It also keeps a nightly record of your sleep stages and summary metrics so the app can show your hypnogram, trends, and overall sleep quality in the morning.
 
-The Station also handles two-phase startup: a BLE GATT server for first-boot provisioning (WiFi credentials + Supabase JWT from the App), then a BLE central role to connect and receive data from the Beacon.
+During setup, the app links the Station to your home network and account so everything runs automatically after that.
 
 → [Station Firmware Reference](neurowake%20station/README.md)
 
@@ -87,14 +84,13 @@ The Station also handles two-phase startup: a BLE GATT server for first-boot pro
 The offline training pipeline produces the XGBoost classifier that runs on the Station.
 
 **How it works:**
-1. Raw overnight EOG epochs are collected from the Beacon via `collection/ble_data_logger.py` and stored as CSV files.
-2. Ground-truth sleep stage labels are sourced from a concurrently worn **NUKKUA (Sleep2)** device and aligned to each 30-second epoch by `data/add_labels_to_data.py`.
-3. `scripts/main.py` compiles `feature_extraction.c` as a shared library, extracts **31 time-domain and complexity features** per epoch via `ctypes`, and trains Random Forest, Gradient Boosting, and XGBoost classifiers using stratified 80/20 splits with Cohen's Kappa as the selection metric.
-4. The winning model is exported as `xgboost_model.json` and converted to a C header (`convert_model_to_h.py`) that is compiled directly into the Station firmware.
+1. Raw overnight eye-movement recordings are collected from the Beacon and organized.
+2. Ground-truth sleep stage labels from a reference device are aligned to each 30-second recording period.
+3. Signal characteristics are extracted from the collected data, and multiple machine learning models are trained and tested to identify which one performs best.
+4. The best-performing model is packaged and compiled into the Station firmware so it can run independently without needing an internet connection.
 
 The **same `feature_extraction.c`** is used in both the training pipeline and the Station firmware, guaranteeing that features computed offline and at inference time are numerically identical.
 
-The 31 features span five categories: statistical descriptors, shape and distribution measures, signal dynamics (ZRC, WAMP, Waveform Length), complexity and fractal measures (Katz FD, TEO, Log Energy Entropy), and specialised biosignal features (Mobility, Hjorth Complexity, Autocorrelation).
 
 → [ML Training Pipeline Reference](Model/README.md)
 
@@ -102,7 +98,7 @@ The 31 features span five categories: statistical descriptors, shape and distrib
 
 ### Cloud Database — `database/`
 
-Supabase hosts a PostgreSQL database with three application tables, all enforcing **Row Level Security** scoped to `auth.uid()`:
+Supabase hosts a PostgreSQL database with three application tables:
 
 | Table | Written by | Read by |
 |---|---|---|
@@ -110,7 +106,6 @@ Supabase hosts a PostgreSQL database with three application tables, all enforcin
 | `nights` | App (schedule) + Station (metrics) | App (dashboard) |
 | `sleep_data` | Station (stage transitions) | App (hypnogram) |
 
-Only stage *transitions* are written to `sleep_data` — not every epoch — keeping the table compact while preserving full hypnogram fidelity.
 
 → [Database Reference](database/README.md)
 
@@ -120,18 +115,18 @@ Only stage *transitions* are written to `sleep_data` — not every epoch — kee
 
 ### Sleep Stages
 
-The system recognises four classes, consistent with AASM scoring:
+The system recognises four sleep stage classes:
 
 | Code | Stage | Wake-up suitability |
 |---|---|---|
-| 1 | **Light Sleep (N1/N2)** | ★ Optimal — 1–3 min inertia, low arousal threshold |
+| 1 | **Light Sleep (N1/N2)** | Optimal — 1–3 min inertia, low arousal threshold |
 | 0 | **Wake** | Good — already aroused, negligible inertia |
 | 3 | **REM** | Acceptable fallback — 5–15 min inertia |
 | 2 | **Deep Sleep (N3/SWS)** | Hard avoid — 20–60 min inertia, high impairment risk |
 
-### Five-Step Decision Engine (`awakening_manager.cpp`)
+### Five-Step Decision Engine 
 
-The `shouldTriggerAlarm()` function runs on every stage transition in strict sequential order — if any step fails, evaluation stops immediately:
+The `shouldTriggerAlarm()` function runs on every stage transition in strict sequential order:
 
 1. **Hard deadline** — if `Max_wake_up` has been reached, fire unconditionally regardless of stage.
 2. **Awakening window gate** — take no action outside the user-defined window before the deadline (default 30 minutes).
@@ -141,7 +136,7 @@ The `shouldTriggerAlarm()` function runs on every stage transition in strict seq
 
 Every threshold in the engine is traceable to a peer-reviewed citation. The full justification, including code-to-literature traceability, is in the research justification document below.
 
-→ [Smart Alarm Research Justification](neurowake%20station/src/processing/README.md)
+→ [Smart Alarm Research Justification](neurowake%20station/Smart%20Alarm%20Research.md)
 
 ---
 
@@ -153,4 +148,4 @@ Every threshold in the engine is traceable to a peer-reviewed citation. The full
 | [Station Firmware Reference](neurowake%20station/README.md) | BLE central, classification pipeline, smart alarm engine, Supabase integration |
 | [ML Training Pipeline Reference](Model/README.md) | Feature extraction, model training, evaluation, and firmware export |
 | [Database Reference](database/README.md) | Schema, RLS policies, component access patterns, data flow |
-| [Smart Alarm Research Justification](neurowake%20station/src/processing/README.md) | Peer-reviewed medical literature backing for every alarm threshold and decision rule |
+| [Smart Alarm Research Justification](neurowake%20station/Smart%20Alarm%20Research.md) | Peer-reviewed medical literature backing for every alarm threshold and decision rule |
