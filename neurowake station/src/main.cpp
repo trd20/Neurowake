@@ -153,7 +153,7 @@ void loop() {
       Serial.printf("[WARN] Low heap (%d bytes) — skipping epoch\n", freeHeap);
       ecgBufferIndex = 0;
     } else {
-      processECGData();
+      processEOGData();
     }
   }
 

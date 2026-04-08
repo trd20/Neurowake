@@ -28,7 +28,7 @@ uint32_t   totalCyclesProcessed = 0;
 // Orchestrator
 // --------------------------------------------------------------------------------
 
-void processECGData() {
+void processEOGData() {
   // Ensure the night record has been loaded at least once.
   if (currentNightId == 0) {
     fetchCurrentNightData();

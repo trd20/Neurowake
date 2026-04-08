@@ -57,7 +57,7 @@ extern uint32_t   totalCyclesProcessed;
  *
  * Orchestrates classification, metric accumulation, stage-change
  * detection and database logging, awakening evaluation, beacon power
- * management, and smart alarm triggering.  Resets the shared ECG
+ * management, and smart alarm triggering.  Resets the shared EOG
  * buffer on completion.
  *
  * Signature is unchanged from the original monolithic implementation
@@ -66,6 +66,6 @@ extern uint32_t   totalCyclesProcessed;
  * Side effects: mutates global state across all sub-modules, performs
  *               network I/O, may trigger the hardware alarm.
  */
-void processECGData();
+void processEOGData();
 
 #endif // SLEEP_DETECTOR_H
