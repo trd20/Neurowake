@@ -1,0 +1,84 @@
+
+{
+  "styling_specification": {
+    "theme_mode": "Dark Only",
+    "background_treatment": "Deep Black/Indigo Canvas with Ambient Lighting",
+    "color_palette_details": {
+      "primary_background": {
+        "hex_suggestion": "#0A0915",
+        "description": "Very dark, near-black used for the main screen canvas. Often features a **soft, ambient purple glow** emanating from central visualization elements (e.g., behind the Sleep Quality ring or the Welcome screen icons)."
+      },
+      "secondary_background_cards": {
+        "description": "Slightly lighter dark gray/slate color used for modular containers, cards (e.g., Sleep Activities, Quick Recap), and input fields, providing clear separation from the primary background.",
+        "corner_radius": "Large (16px to 24px) across all card components."
+      },
+      "accent_primary_gradient": {
+        "colors": ["Vibrant Purple", "Hot Pink"],
+        "usage": "Used for all primary Call-to-Action (CTA) buttons, progress rings (like the Rest Score ring), and selected navigation states. CTAs are typically **full-width and highly rounded (pill-shaped)**."
+      },
+      "text_colors": {
+        "primary": "White (for titles and key metric values)",
+        "secondary": "Light Gray (for labels, subtitles, and captions)"
+      },
+      "sleep_stage_visualization_colors": {
+        "Deep_Sleep": "Rich Purple",
+        "REM_Sleep": "Pink/Red/Orange gradient tones",
+        "Light_Sleep": "Yellow/Orange tones",
+        "Awake_Period": "Teal/Blue (often a thin ring segment or line)"
+      }
+    },
+    "typography_style": {
+      "font_family": "Modern Sans-Serif (System default recommended)",
+      "metric_emphasis": {
+        "style": "Oversized and Bold",
+        "examples": "Sleep Score (88%), Total time (08h 15 min), and Digital Clock (22:29). These use primary white text."
+      },
+      "header_style": {
+        "weight": "Semi-Bold or Bold",
+        "alignment": "Left-aligned (Dashboard, Analysis) or Centered (Onboarding)"
+      },
+      "sub_labels": {
+        "weight": "Light or Regular",
+        "color": "secondary text color (light gray)"
+      }
+    },
+    "geometry_and_spacing": {
+      "card_padding": "Generous internal padding (e.g., 16px to 24px) to separate content sections.",
+      "corner_radius": {
+        "general_cards": "16px to 24px (used universally for cards and container components).",
+        "buttons": "High radius/Pill shape (e.g., 30px+)",
+        "mood_selector_items": "Small, circular elements"
+      }
+    },
+    "visualization_components_style": {
+      "radial_chart_concentric": {
+        "purpose": "Proportional display of sleep stage duration",
+        "style": "Stacked, wide rings showing Deep, REM, Light, and Awake periods using the specific color palette. Features high contrast and often a central internal glow.",
+        "example": "Sleep Analysis chart showing 8h Sleep, 20m Awake, 4h REM, 2h Deep using colored rings."
+      },
+      "hypnogram_card": {
+        "purpose": "Timeline visualization of sleep stages",
+        "style": "Stepped line chart with area fill, using defined sleep stage colors (Awake, Deep sleep, REM, Light sleep blocks) to map stages against time (e.g., 23:00 to 08:00)."
+      },
+      "active_tracking_waveform": {
+        "purpose": "Live visual feedback during sleep tracking",
+        "style": "Animated, horizontal, dual-line sound wave visualization, using vibrant accent colors (purple/pink/blue) against the dark background."
+      },
+      "bar_charts": {
+        "purpose": "Weekly/Monthly trend visualization",
+        "style": "Vertical bar charts using purple accents, often displaying consistency or scores."
+      }
+    },
+    "iconography_and_navigation": {
+      "icon_library": "Lucide Icons (as specified in technical documentation)",
+      "icon_style": "Minimalist, primarily white or accented by small colored backgrounds.",
+      "bottom_navigation_bar": {
+        "background": "Secondary background color (dark gray)",
+        "selected_state": "The active icon features a **circular background with a soft purple glow** (e.g., the Home icon in the Dashboard view)."
+      },
+      "toggles": {
+        "style": "Switch controls for settings (e.g., Alarm, Sleep aid) utilize the primary purple accent color for the ON state."
+      }
+    }
+  }
+}
