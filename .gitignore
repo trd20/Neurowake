@@ -1,11 +1,40 @@
-# macOS
+# Ignore specific files
+CLAUDE.md
+neurowake station/src/core/config.cpp
+Model/data/add_labels_to_data.py
+Model/scripts/convert_model_to_h.py
+Model/collection/ble_data_logger.py
+Model/scripts/test.py
+neurowake station/.pio/
+neurowake beacon/.pio/
+
+
+# Ignore all .pkl and .json files in the models folder
+Model/scripts/models/*.pkl
+Model/scripts/models/*.json
+
+
+
+# Ignore Python cache files
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Ignore macOS metadata files
 .DS_Store
+**/.DS_Store
 
-# Expo
+# Ignore the .gitignore file itself
+.gitignore
+
+CLAUDE.md
+
+# Expo / React Native app (neurowake app)
 .expo/
-
-# Node
+**/.expo/
 node_modules/
+**/node_modules/
 
 # Logs
 *.log
