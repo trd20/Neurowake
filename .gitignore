@@ -1,0 +1,18 @@
+# macOS
+.DS_Store
+
+# Expo
+.expo/
+
+# Node
+node_modules/
+
+# Logs
+*.log
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# Environment
+.env
+.env.*

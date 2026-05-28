@@ -19,7 +19,7 @@ import type {
   YearlyMetricsData,
   YearlyMetricsResponse,
   YearlyNightRow,
-} from './types';
+} from '../types';
 import { 
   formatMinutesToDuration,
   calculatePreviousWeekDates,
